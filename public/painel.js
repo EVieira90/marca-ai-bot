@@ -116,6 +116,8 @@
     $('plEquipe').textContent = p && p.ok ? String(p.barbeiros) : '—';
     $('plMs').textContent = p && p.ms ? p.ms + ' ms' : '—';
     tag($('plChave'), s.chaveBot ? 'ok' : 'warn', s.chaveBot ? 'configurada' : 'vazia');
+    if (s.planilhaModo === 'compatibilidade') tag($('plModo'), 'warn', '2 chamadas em paralelo (republique o Codigo.gs)');
+    else tag($('plModo'), 'ok', '1 chamada (contexto)');
 
     const ul = $('conversas');
     ul.textContent = '';
@@ -190,16 +192,36 @@
     balao(texto, 'eu');
     $('texto').value = '';
     ocupado = true;
+    // "digitando…" aparece na hora, antes de a planilha responder.
+    const digitando = document.createElement('div');
+    digitando.className = 'msg digitando';
+    digitando.textContent = 'digitando…';
+    $('conversa').appendChild(digitando);
+    $('conversa').scrollTop = $('conversa').scrollHeight;
+    const inicio = performance.now();
     try {
       const r = await api('POST', '/api/simular', { texto, telefone: tel });
+      digitando.remove();
       if (!r.ok) balao('⚠ ' + (r.erro || 'erro'), 'info');
       (r.mensagens || []).forEach((m) => balao(m, 'ele'));
+      mostrarTempo(Math.round(performance.now() - inicio), r.diagnostico);
     } catch (err) {
+      digitando.remove();
       balao('⚠ falha ao falar com o painel', 'info');
     } finally {
       ocupado = false;
     }
   }
+  /** Diagnóstico da última mensagem: tempo visto pelo navegador + idas ao Apps Script. */
+  function mostrarTempo(msNavegador, d) {
+    d = d || {};
+    const chamadas = Number(d.chamadas) || 0;
+    const partes = [msNavegador + ' ms'];
+    partes.push(chamadas === 1 ? '1 chamada à planilha' : chamadas + ' chamadas à planilha');
+    if (d.modo) partes.push(String(d.modo));
+    $('plUltima').textContent = partes.join(' · ');
+  }
+
   $('formMsg').onsubmit = (e) => { e.preventDefault(); enviar($('texto').value); };
   document.querySelectorAll('[data-t]').forEach((b) => { b.onclick = () => enviar(b.getAttribute('data-t')); });
   $('btnReiniciar').onclick = async () => {
