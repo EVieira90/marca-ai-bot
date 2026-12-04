@@ -7,8 +7,9 @@
  *    e ignorado: nenhuma função o lê, e nada quebra por causa dele.
  *
  * Segurança:
- *  - Ações do bot (contexto, minhasReservas, agendamentos, remarcar, cancelarCliente) só por POST, com a
- *    chaveBot no corpo JSON. GET com essas ações é recusado.
+ *  - Ações do bot (contexto, minhasReservas, agendamentos, remarcar, cancelarCliente) e do painel do
+ *    dono (cancelarDono, reagendarDono) só por POST, com a chaveBot no corpo JSON. GET com essas
+ *    ações é recusado. Toda escrita roda dentro de comTrava (LockService).
  *  - chaveBot comparada em tempo constante (hash SHA-256 + XOR byte a byte).
  *  - Texto livre (apelido, nome...) é gravado como texto: valores que começam com
  *    = + - @ recebem um apóstrofo na frente, para nunca virarem fórmula.
@@ -51,7 +52,7 @@ var ABAS = {
   Barbeiros: ['id', 'barbeariaId', 'nome', 'telefone', 'senhaHash', 'sal', 'papel', 'diasSemana',
               'inicio', 'fim', 'duracao', 'intervalo', 'ativo', 'criadoEm', 'atualizadoEm'],
   Clientes: ['telefone', 'apelido', 'ativo', 'criadoEm', 'atualizadoEm'],
-  Reservas: ['id', 'barbeiroId', 'telefone', 'apelido', 'data', 'hora', 'status', 'origem', 'criadoEm', 'atualizadoEm'],
+  Reservas: ['id', 'barbeiroId', 'telefone', 'apelido', 'data', 'hora', 'status', 'origem', 'criadoEm', 'atualizadoEm', 'canceladoPor'],
   Config: ['chave', 'valor', 'descricao']
 };
 
@@ -63,7 +64,8 @@ var CONFIG_PADRAO = [
 ];
 
 // Ações que exigem a chave do bot. Só aceitas por POST.
-var ACOES_DO_BOT = { contexto: true, minhasReservas: true, agendamentos: true, remarcar: true, cancelarCliente: true };
+var ACOES_DO_BOT = { contexto: true, minhasReservas: true, agendamentos: true, remarcar: true, cancelarCliente: true,
+                     cancelarDono: true, reagendarDono: true };
 var LIMITE_CANCELADOS = 50;
 
 // Mensagens que podem ser devolvidas como estão (o resto vira erro genérico).
@@ -87,6 +89,7 @@ function prepararPlanilha() {
     var aba = pl.getSheetByName(nome) || pl.insertSheet(nome);
     aba.getRange(1, 1, aba.getMaxRows(), ABAS[nome].length).setNumberFormat('@'); // texto puro
     if (aba.getLastRow() === 0) aba.appendRow(ABAS[nome]);
+    ABAS[nome].forEach(function (coluna) { garantirColuna(nome, coluna); }); // planilha antiga: colunas novas no fim
     aba.setFrozenRows(1);
   });
   CONFIG_PADRAO.forEach(function (c) {
@@ -218,6 +221,18 @@ function executar(p) {
           return nova;
         });
 
+      // ----- Painel local do dono (chaveBot, só via POST, sempre dentro da trava) -----
+      case 'cancelarDono':
+        exigirChaveBot(p);
+        exigirIdReserva(p.id);
+        return comTrava(function () { return cancelarDono(p.id); });
+      case 'reagendarDono':
+        exigirChaveBot(p);
+        exigirIdReserva(p.id);
+        exigirData(p.data);
+        exigirHora(p.hora);
+        return comTrava(function () { return reagendarDono(p.id, p.data, p.hora); });
+
       // ----- Barbeiro (precisa de login) -----
       case 'login': return login(p.telefone, p.senha);
       case 'sair':
@@ -301,13 +316,58 @@ function agendamentos(p) {
   var base = status === 'confirmado' ? reservasAtivas()
     : lerTabela('Reservas').filter(function (r) { return status === 'todos' || r.status === 'cancelado'; });
   var lista = base.filter(function (r) { return (!p.de || r.data >= p.de) && (!p.ate || r.data <= p.ate); })
-    .map(function (r) {
-      return { id: r.id, data: r.data, hora: r.hora, apelido: r.apelido, telefone: r.telefone,
-               barbeiro: nomes[r.barbeiroId] || '', barbeiroId: r.barbeiroId, origem: r.origem,
-               status: r.status === 'cancelado' ? 'cancelado' : 'confirmado', criadoEm: r.criadoEm };
-    })
+    .map(function (r) { return agendamentoPublico(r, nomes); })
     .sort(function (a, b) { return (a.data + a.hora).localeCompare(b.data + b.hora); });
   return status === 'cancelado' ? lista.reverse().slice(0, LIMITE_CANCELADOS) : lista;
+}
+
+// Uma linha da aba Reservas no formato da ação agendamentos (o painel usa o mesmo formato em tudo).
+function agendamentoPublico(r, nomes) {
+  return { id: r.id, data: r.data, hora: r.hora, apelido: r.apelido, telefone: r.telefone,
+           barbeiro: nomes[r.barbeiroId] || '', barbeiroId: r.barbeiroId, origem: r.origem,
+           status: r.status === 'cancelado' ? 'cancelado' : 'confirmado', criadoEm: r.criadoEm };
+}
+
+function nomesDaEquipe() {
+  var nomes = {};
+  barbeirosDe(barbearia().id, true).forEach(function (x) { nomes[x.id] = x.nome; });
+  return nomes;
+}
+
+// Reserva confirmada pelo id (painel do dono). Inexistente ou já cancelada = erro público.
+function reservaConfirmada(id) {
+  var r = buscar('Reservas', 'id', id);
+  if (!r) throw new ErroPublico('Agendamento não encontrado.');
+  if (r.status === 'cancelado') throw new ErroPublico('Esse agendamento já foi cancelado.');
+  return r;
+}
+
+// Chamada só dentro de comTrava. Devolve a reserva no formato de agendamentos.
+function cancelarDono(id) {
+  var r = reservaConfirmada(id);
+  garantirColuna('Reservas', 'canceladoPor');
+  salvarLinha('Reservas', 'id', r.id, { status: 'cancelado', atualizadoEm: carimbo(), canceladoPor: 'dono' });
+  var nova = buscar('Reservas', 'id', r.id);
+  return { ok: true, reserva: agendamentoPublico(nova, nomesDaEquipe()), barbearia: barbearia().nome };
+}
+
+// Chamada só dentro de comTrava. Mesmo id, barbeiro e cliente; muda só data e hora.
+function reagendarDono(id, data, hora) {
+  var r = reservaConfirmada(id);
+  if (data < hojeSP()) throw new ErroPublico('Escolha uma data de hoje em diante.');
+  if (r.data === data && r.hora === hora) throw new ErroPublico('Esse já é o horário do agendamento.');
+  var equipe = barbeirosDe(barbearia().id);
+  if (!equipe.some(function (x) { return x.id === r.barbeiroId; })) {
+    throw new ErroPublico('O barbeiro deste agendamento não está ativo.');
+  }
+  // A própria reserva não ocupa o horário novo (ex.: adiantar meia hora no mesmo dia).
+  var ocupados = reservasAtivas().filter(function (x) { return x.id !== r.id; });
+  if (Agenda.escolherBarbeiro(equipe, ocupados, data, hora, r.barbeiroId, agoraSP()) !== r.barbeiroId) {
+    throw new ErroPublico('Esse horário não está livre para o barbeiro.');
+  }
+  salvarLinha('Reservas', 'id', r.id, { data: data, hora: hora, atualizadoEm: carimbo() });
+  var nova = buscar('Reservas', 'id', r.id);
+  return { ok: true, reserva: agendamentoPublico(nova, nomesDaEquipe()), barbearia: barbearia().nome };
 }
 
 // ignorarId: na remarcação, a reserva antiga não bloqueia o novo horário.
@@ -343,6 +403,14 @@ function reservar(p, ignorarId) {
   adicionar('Reservas', nova);
   return { ok: true, reserva: { id: nova.id, data: nova.data, hora: nova.hora, apelido: nova.apelido,
                                 barbeiroId: barbeiroId, barbeiro: escolhido.nome } };
+}
+
+function exigirIdReserva(id) {
+  if (!/^[A-Za-z0-9_-]{1,40}$/.test(String(id || ''))) throw new ErroPublico('Agendamento inválido.');
+}
+
+function exigirHora(hora) {
+  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(String(hora))) throw new ErroPublico('Horário inválido.');
 }
 
 // Comparação da chave em tempo constante: compara os hashes byte a byte, sem sair no primeiro erro.
@@ -488,6 +556,16 @@ function adicionar(nome, obj) {
   a.getRange(ultima, 1, 1, cab.length).setNumberFormat('@');
 }
 
+// Coluna nova numa aba que já existia (ex.: canceladoPor): acrescenta o cabeçalho no fim.
+function garantirColuna(nome, coluna) {
+  var a = aba(nome);
+  var ultima = a.getLastColumn();
+  var cab = ultima ? a.getRange(1, 1, 1, ultima).getValues()[0].map(String) : [];
+  if (cab.indexOf(coluna) !== -1) return;
+  a.getRange(1, cab.length + 1).setNumberFormat('@').setValue(coluna);
+  delete memoria[nome];
+}
+
 function salvarLinha(nome, coluna, valor, campos) {
   delete memoria[nome];
   var a = aba(nome), valores = a.getDataRange().getValues(), cab = valores[0].map(String);
@@ -545,6 +623,8 @@ function limparTextoLivre(v, max) {
 
 function exigirData(iso) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(String(iso))) throw new ErroPublico('Data inválida.');
+  var p = String(iso).split('-').map(Number), d = new Date(p[0], p[1] - 1, p[2]);
+  if (d.getFullYear() !== p[0] || d.getMonth() !== p[1] - 1 || d.getDate() !== p[2]) throw new ErroPublico('Data inválida.');
 }
 
 // "Agora" em São Paulo, como Date cujos campos locais são a hora de parede de SP.
