@@ -55,7 +55,6 @@ h3 { font-size: .95rem; margin: 16px 0 6px; }
 .aba[aria-current="page"] { color: var(--ink); border-bottom-color: var(--gold); font-weight: 600; }
 .topo-agenda { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 8px; }
 .topo-agenda .linha { margin-top: 0; }
-.resumo { margin: 2px 0 0; font-size: 1.05rem; color: var(--gold); }
 .contador { color: var(--muted); font-weight: 400; }
 .secao > h3 { margin: 0; }
 .secao-toggle { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; font-weight: 600;
@@ -63,7 +62,6 @@ h3 { font-size: .95rem; margin: 16px 0 6px; }
 .secao-toggle:hover { color: var(--gold); }
 .secao-toggle:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
 .secao-toggle .seta { width: 1em; color: var(--gold); }
-.secao-toggle .secao-acao { margin-left: auto; color: var(--muted); font-weight: 400; font-size: .8rem; }
 .secao h3 + .agenda, .secao h3 + div { margin-top: 8px; }
 .agenda { list-style: none; margin: 0; padding: 0; }
 .agenda .item { padding: 10px 0; border-bottom: 1px solid var(--line); }

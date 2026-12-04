@@ -192,14 +192,6 @@
   const ORIGENS = { whatsapp: 'WhatsApp', painel: 'Painel', site: 'Site' };
   let pedidoAgenda = 0;
 
-  /** "agora" em São Paulo como "yyyy-MM-dd HH:mm" (o navegador pode estar em outro fuso). */
-  function agoraSP() {
-    const p = {};
-    new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit',
-      hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date()).forEach((x) => { p[x.type] = x.value; });
-    return p.year + '-' + p.month + '-' + p.day + ' ' + p.hour + ':' + p.minute;
-  }
-
   function somarDias(iso, n) {
     const [a, m, d] = iso.split('-').map(Number);
     const x = new Date(a, m - 1, d + n, 12);
@@ -272,17 +264,6 @@
     renderLista($('agCancelados'), lista, hoje, 'Nenhum cancelamento de hoje em diante.');
   }
 
-  /** "4 agendados · próximo hoje às 14:30". */
-  function renderResumo(lista, hoje) {
-    const n = lista.length;
-    const agora = agoraSP();
-    const proximo = lista.find((a) => a.data + ' ' + a.hora >= agora);
-    let t = n === 0 ? 'Nenhum agendado' : n === 1 ? '1 agendado' : n + ' agendados';
-    if (proximo) t += ' · próximo ' + nomeDia(proximo.data, hoje) + ' às ' + proximo.hora;
-    else if (n) t += ' · nenhum horário restante';
-    $('agResumo').textContent = t;
-  }
-
   async function carregarAgenda(forcar) {
     const meu = ++pedidoAgenda;
     $('btnAgAtualizar').disabled = true;
@@ -298,12 +279,9 @@
       if (ag.ok) {
         const lista = ag.agendamentos || [];
         renderAgendados(lista, ag.hoje);
-        renderResumo(lista, ag.hoje);
         const d = new Date(ag.atualizadoEm || Date.now());
-        $('agAtualizado').textContent = 'Lido da planilha às ' + String(d.getHours()).padStart(2, '0') + ':' +
-          String(d.getMinutes()).padStart(2, '0') + '. Atualiza sozinho a cada 60 s.';
-      } else {
-        $('agResumo').textContent = 'Agenda indisponível';
+        $('agAtualizado').textContent = 'Atualizado às ' + String(d.getHours()).padStart(2, '0') + ':' +
+          String(d.getMinutes()).padStart(2, '0') + '.';
       }
       if (ca.ok) renderCancelados(ca.agendamentos || [], ca.hoje);
     } catch (e) {
@@ -316,13 +294,12 @@
     }
   }
 
-  /** Expandir/recolher seção: seta + texto + aria-expanded (não depende de cor). */
+  /** Expandir/recolher seção: seta ▾/▸ + aria-expanded (não depende de cor). */
   function ligarSecao(botao) {
     const alvo = $(botao.getAttribute('aria-controls'));
     const aplicar = (aberta) => {
       botao.setAttribute('aria-expanded', String(aberta));
       botao.querySelector('.seta').textContent = aberta ? '▾' : '▸';
-      botao.querySelector('.secao-acao').textContent = aberta ? 'recolher' : 'expandir';
       alvo.hidden = !aberta;
     };
     aplicar(botao.getAttribute('aria-expanded') === 'true');

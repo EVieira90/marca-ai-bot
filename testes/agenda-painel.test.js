@@ -331,6 +331,13 @@ describe('telas do painel', () => {
     assert.match(js, /'\/api\/agendamentos\?periodo=todos&status='/);
   });
 
+  test('topo da Agenda: sem linha de resumo; só "Atualizado às HH:MM." e atualização de 60 s mantida', () => {
+    assert.doesNotMatch(agenda, /id="agResumo"/);
+    assert.doesNotMatch(js, /agResumo|renderResumo|Lido da planilha|Atualiza sozinho/);
+    assert.match(js, /'Atualizado às ' \+/);
+    assert.match(js, /setInterval\(\(\) => \{[^}]*carregarAgenda\(false\)[^}]*\}, 60000\)/);
+  });
+
   test('linhas com campos rotulados, sem "com" nem "via" colados no texto', () => {
     for (const rotulo of ["'Barbeiro'", "'Origem'"]) assert.ok(js.includes('campo(campos, ' + rotulo), rotulo);
     assert.match(js, /whatsapp: 'WhatsApp', painel: 'Painel', site: 'Site'/);
@@ -348,9 +355,10 @@ describe('telas do painel', () => {
     assert.match(agenda, /<div id="agCanceladosCorpo" hidden>/);
     assert.ok(agenda.indexOf('id="agCancelados"') > agenda.indexOf('id="agCanceladosCorpo"'), 'lista de cancelados dentro do corpo recolhível');
     for (const id of ['agQtd', 'agQtdCanc']) assert.ok(agenda.includes('id="' + id + '"'), id);
-    // estado também por texto e seta, não só por cor
-    assert.match(js, /aberta \? 'recolher' : 'expandir'/);
+    // estado pela seta (forma) e aria-expanded, não só por cor; sem texto "recolher/expandir"
     assert.match(js, /aberta \? '▾' : '▸'/);
+    assert.match(js, /setAttribute\('aria-expanded', String\(aberta\)\)/);
+    assert.doesNotMatch(agenda + js, /secao-acao|'recolher'|'expandir'/);
   });
 
   test('Conversas pausadas em Configuração: Retomar pela rota existente e estado vazio', () => {

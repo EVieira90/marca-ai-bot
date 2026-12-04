@@ -40,15 +40,12 @@
   <main id="telaAgenda">
     <section class="card">
       <div class="topo-agenda">
-        <div>
-          <h2>Agenda</h2>
-          <p class="resumo" id="agResumo" aria-live="polite">carregando…</p>
-        </div>
+        <h2>Agenda</h2>
         <div class="linha">
           <button type="button" id="btnAgAtualizar">Atualizar</button>
         </div>
       </div>
-      <p class="sub" id="agAtualizado">Lido da planilha a cada 60 s.</p>
+      <p class="sub" id="agAtualizado">Carregando…</p>
       <p class="erro" id="agErro" hidden></p>
     </section>
 
@@ -57,7 +54,6 @@
         <button type="button" class="secao-toggle" id="tgAgendados" aria-expanded="true" aria-controls="agAgendados">
           <span class="seta" aria-hidden="true">▾</span>
           <span>Agendados <span class="contador" id="agQtd"></span></span>
-          <span class="secao-acao">recolher</span>
         </button>
       </h3>
       <ul class="agenda" id="agAgendados"></ul>
@@ -68,7 +64,6 @@
         <button type="button" class="secao-toggle" id="tgCancelados" aria-expanded="false" aria-controls="agCanceladosCorpo">
           <span class="seta" aria-hidden="true">▸</span>
           <span>Cancelados <span class="contador" id="agQtdCanc"></span></span>
-          <span class="secao-acao">expandir</span>
         </button>
       </h3>
       <div id="agCanceladosCorpo" hidden>
