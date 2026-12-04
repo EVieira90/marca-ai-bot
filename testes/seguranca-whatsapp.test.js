@@ -13,6 +13,7 @@ const path = require('path');
 const { tipoDoChat, classificar, MAX_TEXTO } = require('../src/mensagem');
 const { WhatsApp, carregarBaileys, protegerSessao, AVISO_MIDIA, AVISO_LONGO, AVISO_LIMITE } = require('../src/whatsapp');
 const { Limitador } = require('../src/limitador');
+const { Estado } = require('../src/estado');
 
 const PN = '5511988887777@s.whatsapp.net';
 let seq = 0;
@@ -28,11 +29,13 @@ function montar(opcoes = {}) {
     pausaMinutos: 30,
     atrasoDigitando: false,
     limitador: opcoes.limitador || new Limitador({ max: 3, janelaMs: 60000 }),
-    aoReceber: async (t, tel) => {
-      recebidas.push([t, tel]);
+    log: opcoes.log,
+    agora: opcoes.agora,
+    aoReceber: async (t, tel, extra) => {
+      recebidas.push(extra && extra.proprio ? [t, tel, extra] : [t, tel]);
       return { mensagens: ['resposta 1', 'resposta 2'] };
     },
-    aoPausar: (tel, min) => pausas.push([tel, min]),
+    aoPausar: opcoes.aoPausar || ((tel, min) => pausas.push([tel, min])),
   });
   wa.sock = {
     sendMessage: async (jid, conteudo) => {
@@ -41,6 +44,7 @@ function montar(opcoes = {}) {
     },
     sendPresenceUpdate: async () => {},
     signalRepository: { lidMapping: { getPNForLID: async (lid) => (opcoes.mapa || {})[lid] || null } },
+    user: opcoes.user,
   };
   return { wa, enviadas, recebidas, pausas };
 }
@@ -183,6 +187,116 @@ describe('pausa quando o dono responde', () => {
     const id = Array.from(wa.enviadas)[0];
     assert.equal(await wa.tratar(texto(PN, 'resposta 1', { fromMe: true, id })), 'ignorada');
     assert.equal(pausas.length, 0);
+  });
+});
+
+describe('conversa do bot com ele mesmo (self-chat)', () => {
+  // Número do bot: 55 21 98301-9675 (o mesmo formato do log real; não é número de cliente).
+  const EU = { id: '5521983019675:7@s.whatsapp.net', lid: '123456789012345:7@lid' };
+  const MEU_PN = '5521983019675@s.whatsapp.net';
+  const MEU_LID = '123456789012345@lid';
+
+  test('mensagem do dono no próprio número é atendida e não pausa', async () => {
+    const { wa, recebidas, enviadas, pausas } = montar({ user: EU });
+    assert.equal(await wa.tratar(texto(MEU_PN, 'oi', { fromMe: true })), 'respondida');
+    assert.deepEqual(recebidas, [['oi', '21983019675', { proprio: true }]]);
+    assert.deepEqual(enviadas, [[MEU_PN, 'resposta 1'], [MEU_PN, 'resposta 2']]);
+    assert.equal(pausas.length, 0);
+  });
+
+  test('self-chat por LID (com ou sem dispositivo) também é atendido com o número do bot', async () => {
+    const { wa, recebidas, pausas } = montar({ user: EU });
+    assert.equal(await wa.tratar(texto(MEU_LID, 'oi', { fromMe: true })), 'respondida');
+    assert.equal(await wa.tratar(texto('123456789012345:7@lid', '1', { fromMe: true })), 'respondida');
+    assert.deepEqual(recebidas.map((r) => r[1]), ['21983019675', '21983019675']);
+    assert.equal(pausas.length, 0);
+  });
+
+  test('várias mensagens seguidas no self-chat nunca pausam (log real: 7 pausas em 15 s)', async () => {
+    const logs = [];
+    const { wa, pausas } = montar({ user: EU, limitador: new Limitador({ max: 50 }), log: (...a) => logs.push(a.join(' ')) });
+    for (let i = 0; i < 7; i++) await wa.tratar(texto(MEU_PN, 'teste ' + i, { fromMe: true }));
+    assert.equal(pausas.length, 0);
+    assert.ok(!logs.some((l) => /pausado/.test(l)));
+  });
+
+  test('o eco das respostas do bot no self-chat não é respondido (sem laço)', async () => {
+    const { wa, recebidas } = montar({ user: EU });
+    await wa.tratar(texto(MEU_PN, 'oi', { fromMe: true }));
+    const ids = Array.from(wa.enviadas);
+    // eco com o mesmo id
+    assert.equal(await wa.tratar(texto(MEU_PN, 'resposta 1', { fromMe: true, id: ids[0] })), 'ignorada');
+    // eco com id diferente (outro aparelho), mesmo texto, dentro da janela
+    assert.equal(await wa.tratar(texto(MEU_PN, 'resposta 2', { fromMe: true, id: 'OUTRO1' })), 'ignorada');
+    assert.equal(recebidas.length, 1);
+  });
+
+  test('conversa de outro número continua pausando quando o dono responde', async () => {
+    const { wa, pausas, recebidas } = montar({ user: EU });
+    assert.equal(await wa.tratar(texto(PN, 'deixa comigo', { fromMe: true })), 'pausa');
+    assert.deepEqual(pausas, [['11988887777', 30]]);
+    assert.equal(recebidas.length, 0);
+  });
+
+  test('sem sessão (sock.user) nada é tratado como self-chat', async () => {
+    const { wa, pausas } = montar();
+    assert.equal(await wa.tratar(texto(MEU_PN, 'oi', { fromMe: true })), 'pausa');
+    assert.equal(pausas.length, 1);
+  });
+});
+
+describe('eco do bot e registro da pausa', () => {
+  test('eco sem o mesmo id (mesmo chat + mesmo texto em até 10 s) não pausa', async () => {
+    let t = 1000000;
+    const { wa, pausas } = montar({ agora: () => t });
+    await wa.tratar(texto(PN, 'oi'));
+    t += 9000;
+    assert.equal(await wa.tratar(texto(PN, 'resposta 2', { fromMe: true, id: 'ECO-OUTRO-ID' })), 'ignorada');
+    assert.equal(pausas.length, 0);
+  });
+
+  test('mesmo texto depois da janela, ou em outro chat, é do dono e pausa', async () => {
+    let t = 1000000;
+    const { wa, pausas } = montar({ agora: () => t, limitador: new Limitador({ max: 50 }) });
+    await wa.tratar(texto(PN, 'oi'));
+    assert.equal(await wa.tratar(texto('5511977776666@s.whatsapp.net', 'resposta 1', { fromMe: true })), 'pausa');
+    t += 11000;
+    assert.equal(await wa.tratar(texto(PN, 'resposta 1', { fromMe: true })), 'pausa');
+    assert.deepEqual(pausas.map((p) => p[0]), ['11977776666', '11988887777']);
+  });
+
+  test('o texto é lembrado antes do envio (eco que chega antes de sendMessage devolver)', async () => {
+    const { wa, pausas } = montar();
+    const enviar = wa.sock.sendMessage;
+    let resultado;
+    wa.sock.sendMessage = async (jid, c) => {
+      resultado = await wa.tratar(texto(PN, c.text, { fromMe: true, id: 'AINDA-SEM-ID' }));
+      return enviar(jid, c);
+    };
+    await wa.enviar(PN, 'Olá! Escolha uma opção');
+    assert.equal(resultado, 'ignorada');
+    assert.equal(pausas.length, 0);
+  });
+
+  test('pausa registrada no log uma vez por transição, não a cada mensagem', async () => {
+    const pasta = fs.mkdtempSync(path.join(os.tmpdir(), 'marcaai-pausa-'));
+    const estado = new Estado({ pasta });
+    const logs = [];
+    const { wa } = montar({
+      limitador: new Limitador({ max: 50 }),
+      log: (...a) => logs.push(a.join(' ')),
+      aoPausar: (tel, min) => estado.pausar(tel, min),
+    });
+    for (let i = 0; i < 5; i++) assert.equal(await wa.tratar(texto(PN, 'msg do dono ' + i, { fromMe: true })), 'pausa');
+    let linhas = logs.filter((l) => /dono respondeu/.test(l));
+    assert.equal(linhas.length, 1);
+    assert.ok(!linhas[0].includes('11988887777'), 'telefone mascarado');
+    assert.match(linhas[0], /\*\*\*7777/);
+    // retomou → nova transição → nova linha
+    estado.retomar('11988887777');
+    await wa.tratar(texto(PN, 'de novo', { fromMe: true }));
+    linhas = logs.filter((l) => /dono respondeu/.test(l));
+    assert.equal(linhas.length, 2);
   });
 });
 

@@ -62,6 +62,20 @@ function limparTexto(texto) {
     .trim();
 }
 
+/** Texto da mensagem como veio (sem limpar nem cortar). null se não for texto. */
+function textoCru(m) {
+  const c = conteudo(m && m.message);
+  if (typeof c.conversation === 'string') return c.conversation;
+  if (c.extendedTextMessage && typeof c.extendedTextMessage.text === 'string') return c.extendedTextMessage.text;
+  return null;
+}
+
+/** "5511...:3@s.whatsapp.net" → "5511...@s.whatsapp.net" (o mesmo para @lid). '' se não for chat individual. */
+function semDispositivo(jid) {
+  const m = String(jid || '').match(/^(\d{6,30})(?::\d+)?@(s\.whatsapp\.net|lid)$/);
+  return m ? m[1] + '@' + m[2] : '';
+}
+
 /**
  * classificar(m) → { tipo, texto? }
  *   tipo: 'ignorar' | 'midia' | 'longo' | 'vazio' | 'texto'
@@ -84,4 +98,4 @@ function classificar(m) {
   return { tipo: 'texto', texto };
 }
 
-module.exports = { MAX_TEXTO, tipoDoChat, digitosDoJid, classificar, limparTexto };
+module.exports = { MAX_TEXTO, tipoDoChat, digitosDoJid, classificar, limparTexto, textoCru, semDispositivo };

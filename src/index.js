@@ -42,8 +42,9 @@ const whatsapp = new WhatsApp({
   pausaMinutos: cfg.pausaHumanaMinutos,
   log,
   aoPausar: (telefone, minutos) => estado.pausar(telefone, minutos),
-  aoReceber: async (texto, telefone) => {
-    if (estado.pausado(telefone)) return { mensagens: [] }; // o dono está atendendo
+  aoReceber: async (texto, telefone, opcoes = {}) => {
+    // O dono está atendendo. A conversa do bot com ele mesmo (teste do dono) nunca fica pausada.
+    if (!opcoes.proprio && estado.pausado(telefone)) return { mensagens: [] };
     return conversa.responder(texto, telefone);
   },
 });
