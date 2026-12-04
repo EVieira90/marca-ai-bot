@@ -55,8 +55,9 @@
   }
 
   function fmtNum(n) {
-    n = String(n || '');
-    if (n.length === 13 && n.startsWith('55')) n = n.slice(2);
+    n = String(n || '').replace(/\D/g, '');
+    if ((n.length === 12 || n.length === 13) && n.startsWith('55')) n = n.slice(2);
+    if (n.length === 10) return '(' + n.slice(0, 2) + ') ' + n.slice(2, 6) + '-' + n.slice(6);
     if (n.length !== 11) return n || '—';
     return '(' + n.slice(0, 2) + ') ' + n.slice(2, 7) + '-' + n.slice(7);
   }
@@ -150,6 +151,164 @@
   }
   setInterval(() => { if (!document.hidden) atualizar(); }, 3000);
 
+  // --- navegação: Agenda (padrão) e Configuração ---
+  function mostrarTela(nome) {
+    const config = nome === 'configuracao';
+    $('telaAgenda').hidden = config;
+    $('telaConfig').hidden = !config;
+    $('abaAgenda').setAttribute('aria-current', config ? 'false' : 'page');
+    $('abaConfig').setAttribute('aria-current', config ? 'page' : 'false');
+    if (!config) carregarAgenda(false);
+  }
+  document.querySelectorAll('.aba').forEach((b) => {
+    b.onclick = () => {
+      const nome = b.getAttribute('data-tela');
+      history.replaceState(null, '', nome === 'configuracao' ? '#configuracao' : '#agenda');
+      mostrarTela(nome);
+    };
+  });
+
+  // --- agenda ---
+  const DIAS = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'];
+  const VAZIO = {
+    hoje: 'Nenhum horário agendado para hoje.',
+    '7dias': 'Nenhum horário agendado nos próximos 7 dias.',
+    todos: 'Nenhum horário agendado daqui para frente.',
+  };
+  let periodo = 'hoje';
+  try { periodo = sessionStorage.getItem('agendaPeriodo') || 'hoje'; } catch (e) { periodo = 'hoje'; }
+  if (!VAZIO[periodo]) periodo = 'hoje';
+  let pedidoAgenda = 0;
+
+  /** "agora" em São Paulo como "yyyy-MM-dd HH:mm" (o navegador pode estar em outro fuso). */
+  function agoraSP() {
+    const p = {};
+    new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit',
+      hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date()).forEach((x) => { p[x.type] = x.value; });
+    return p.year + '-' + p.month + '-' + p.day + ' ' + p.hour + ':' + p.minute;
+  }
+
+  function somarDias(iso, n) {
+    const [a, m, d] = iso.split('-').map(Number);
+    const x = new Date(a, m - 1, d + n, 12);
+    return x.getFullYear() + '-' + String(x.getMonth() + 1).padStart(2, '0') + '-' + String(x.getDate()).padStart(2, '0');
+  }
+
+  /** "hoje", "amanhã" ou "sex, 11/12". */
+  function nomeDia(iso, hoje) {
+    if (iso === hoje) return 'hoje';
+    if (iso === somarDias(hoje, 1)) return 'amanhã';
+    const [a, m, d] = iso.split('-').map(Number);
+    return DIAS[new Date(a, m - 1, d, 12).getDay()] + ', ' + String(d).padStart(2, '0') + '/' + String(m).padStart(2, '0');
+  }
+
+  function el(tag, classe, texto) {
+    const e = document.createElement(tag);
+    if (classe) e.className = classe;
+    if (texto !== undefined) e.textContent = texto;
+    return e;
+  }
+
+  /** Um agendamento. Todo dado da planilha entra por textContent. */
+  function itemAgenda(a, hoje, comDia) {
+    const li = el('li', 'item' + (a.status === 'cancelado' ? ' cancelado' : ''));
+    const quando = el('div', 'quando');
+    if (comDia) quando.appendChild(el('span', 'dia', nomeDia(a.data, hoje)));
+    quando.appendChild(el('span', 'hora', a.hora));
+    const quem = el('div', 'quem');
+    quem.appendChild(el('span', 'nome', a.apelido || 'sem apelido'));
+    quem.appendChild(el('span', 'tel', fmtNum(a.telefone)));
+    const extra = el('div', 'extra');
+    if (a.barbeiro) extra.appendChild(el('span', '', 'com ' + a.barbeiro));
+    if (a.origem) extra.appendChild(el('span', '', 'via ' + a.origem));
+    if (a.status === 'cancelado') extra.appendChild(el('span', 'tag err', 'cancelado'));
+    li.append(quando, quem, extra);
+    return li;
+  }
+
+  function vazio(ul, texto) {
+    ul.textContent = '';
+    ul.appendChild(el('li', 'vazio', texto));
+  }
+
+  /** Agendados: separados por dia quando o período tem mais de um dia. */
+  function renderAgendados(lista, hoje) {
+    const ul = $('agAgendados');
+    $('agQtd').textContent = '(' + lista.length + ')';
+    if (!lista.length) return vazio(ul, VAZIO[periodo]);
+    ul.textContent = '';
+    let diaAtual = '';
+    lista.forEach((a) => {
+      if (periodo !== 'hoje' && a.data !== diaAtual) {
+        diaAtual = a.data;
+        ul.appendChild(el('li', 'cabecalho-dia', nomeDia(a.data, hoje)));
+      }
+      ul.appendChild(itemAgenda(a, hoje, false));
+    });
+  }
+
+  function renderCancelados(lista, hoje) {
+    const ul = $('agCancelados');
+    $('agQtdCanc').textContent = '(' + lista.length + ')';
+    if (!lista.length) return vazio(ul, 'Nenhum cancelamento no período.');
+    ul.textContent = '';
+    lista.forEach((a) => ul.appendChild(itemAgenda(a, hoje, true)));
+  }
+
+  /** "4 agendados · próximo hoje às 14:30". */
+  function renderResumo(lista, hoje) {
+    const n = lista.length;
+    const agora = agoraSP();
+    const proximo = lista.find((a) => a.data + ' ' + a.hora >= agora);
+    let t = n === 0 ? 'Nenhum agendado' : n === 1 ? '1 agendado' : n + ' agendados';
+    if (proximo) t += ' · próximo ' + nomeDia(proximo.data, hoje) + ' às ' + proximo.hora;
+    else if (n) t += ' · nenhum horário restante';
+    $('agResumo').textContent = t;
+  }
+
+  async function carregarAgenda(forcar) {
+    const meu = ++pedidoAgenda;
+    document.querySelectorAll('.filtro').forEach((b) => b.setAttribute('aria-pressed', String(b.getAttribute('data-periodo') === periodo)));
+    $('btnAgAtualizar').disabled = true;
+    const pedir = (status) => forcar
+      ? api('POST', '/api/agendamentos/atualizar', { periodo, status })
+      : api('GET', '/api/agendamentos?periodo=' + encodeURIComponent(periodo) + '&status=' + status);
+    try {
+      const [ag, ca] = await Promise.all([pedir('confirmado'), pedir('cancelado')]);
+      if (meu !== pedidoAgenda) return; // outro filtro foi escolhido no meio do caminho
+      const erro = (!ag.ok && ag.erro) || (!ca.ok && ca.erro) || '';
+      $('agErro').hidden = !erro;
+      $('agErro').textContent = erro;
+      if (ag.ok) {
+        renderAgendados(ag.agendamentos || [], ag.hoje);
+        renderResumo(ag.agendamentos || [], ag.hoje);
+        const d = new Date(ag.atualizadoEm || Date.now());
+        $('agAtualizado').textContent = 'Lido da planilha às ' + String(d.getHours()).padStart(2, '0') + ':' +
+          String(d.getMinutes()).padStart(2, '0') + '. Atualiza sozinho a cada 60 s.';
+      } else {
+        $('agResumo').textContent = 'Agenda indisponível';
+      }
+      if (ca.ok) renderCancelados(ca.agendamentos || [], ca.hoje);
+    } catch (e) {
+      if (meu === pedidoAgenda && e.message !== 'token') {
+        $('agErro').hidden = false;
+        $('agErro').textContent = 'Falha ao falar com o painel.';
+      }
+    } finally {
+      if (meu === pedidoAgenda) $('btnAgAtualizar').disabled = false;
+    }
+  }
+
+  document.querySelectorAll('.filtro').forEach((b) => {
+    b.onclick = () => {
+      periodo = b.getAttribute('data-periodo');
+      try { sessionStorage.setItem('agendaPeriodo', periodo); } catch (e) { /* só nesta página */ }
+      carregarAgenda(false);
+    };
+  });
+  $('btnAgAtualizar').onclick = () => carregarAgenda(true);
+  setInterval(() => { if (!document.hidden && !$('telaAgenda').hidden) carregarAgenda(false); }, 60000);
+
   async function acao(botao, url, corpo, pergunta) {
     if (pergunta && !confirm(pergunta)) return;
     botao.disabled = true;
@@ -178,6 +337,7 @@
     try { sessionStorage.setItem('painelToken', token); } catch (err) { /* só nesta página */ }
     $('token').value = '';
     atualizar();
+    if (!$('telaAgenda').hidden) carregarAgenda(false);
   };
 
   // --- simulador ---
@@ -231,4 +391,5 @@
   };
 
   atualizar();
+  mostrarTela(location.hash === '#configuracao' ? 'configuracao' : 'agenda');
 })();

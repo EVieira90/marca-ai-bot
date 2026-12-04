@@ -32,7 +32,46 @@
     ⚠ O painel está exposto na rede (PAINEL_EXPOR_REDE=sim). Qualquer pessoa com o token controla o bot.
   </section>
 
-  <div class="grade">
+  <nav class="abas" aria-label="Telas do painel">
+    <button type="button" class="aba" id="abaAgenda" data-tela="agenda" aria-controls="telaAgenda">Agenda</button>
+    <button type="button" class="aba" id="abaConfig" data-tela="configuracao" aria-controls="telaConfig">Configuração</button>
+  </nav>
+
+  <main id="telaAgenda">
+    <section class="card">
+      <div class="topo-agenda">
+        <div>
+          <h2>Agenda</h2>
+          <p class="resumo" id="agResumo" aria-live="polite">carregando…</p>
+        </div>
+        <div class="linha filtros" role="group" aria-label="Período">
+          <button type="button" class="filtro" data-periodo="hoje">Hoje</button>
+          <button type="button" class="filtro" data-periodo="7dias">Próximos 7 dias</button>
+          <button type="button" class="filtro" data-periodo="todos">Todos os futuros</button>
+          <button type="button" id="btnAgAtualizar">Atualizar</button>
+        </div>
+      </div>
+      <p class="sub" id="agAtualizado">Lido da planilha a cada 60 s.</p>
+      <p class="erro" id="agErro" hidden></p>
+
+      <h3>Agendados <span class="contador" id="agQtd"></span></h3>
+      <ul class="agenda" id="agAgendados"></ul>
+    </section>
+
+    <section class="card">
+      <h3>Cancelados <span class="contador" id="agQtdCanc"></span></h3>
+      <p class="sub">No mesmo período, do mais recente para o mais antigo (até 50).</p>
+      <ul class="agenda" id="agCancelados"></ul>
+    </section>
+
+    <section class="card">
+      <h2>Conversas recentes</h2>
+      <p class="sub">Telefones aparecem só com os 4 últimos dígitos.</p>
+      <ul class="lista" id="conversas"><li>nenhuma ainda</li></ul>
+    </section>
+  </main>
+
+  <div class="grade" id="telaConfig" hidden>
     <div>
       <section class="card">
         <h2>WhatsApp</h2>
@@ -88,12 +127,6 @@
           <dt>Chave do bot</dt><dd id="plChave">—</dd>
         </dl>
         <div class="linha botoes"><button id="btnPlanilha" type="button">Testar agora</button></div>
-      </section>
-
-      <section class="card">
-        <h2>Conversas recentes</h2>
-        <p class="sub">Telefones aparecem só com os 4 últimos dígitos.</p>
-        <ul class="lista" id="conversas"><li>nenhuma ainda</li></ul>
       </section>
     </div>
 
