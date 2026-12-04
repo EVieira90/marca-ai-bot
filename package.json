@@ -1,0 +1,22 @@
+{
+  "name": "marca-ai-bot",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Bot de WhatsApp (Baileys 7) para agendamento de uma barbearia, ligado à planilha Google via Apps Script",
+  "main": "src/index.js",
+  "license": "UNLICENSED",
+  "scripts": {
+    "start": "node src/index.js",
+    "demo": "node testes/demo.js",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "@whiskeysockets/baileys": "7.0.2",
+    "express": "5.3.0",
+    "pino": "9.14.0",
+    "qrcode": "1.5.4"
+  }
+}
