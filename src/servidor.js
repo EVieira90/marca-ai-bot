@@ -1,0 +1,209 @@
+/*
+ * servidor.js — painel local (padrão http://127.0.0.1:3000).
+ *
+ * Camadas de proteção, nesta ordem:
+ *  1. Escuta em 127.0.0.1 por padrão (index.js). Rede só com opt-in + token.
+ *  2. Cabeçalho Host conferido quando o painel é local (barra DNS rebinding).
+ *  3. Token opcional (obrigatório fora do loopback) em Authorization: Bearer,
+ *     comparado com crypto.timingSafeEqual.
+ *  4. Toda escrita é POST com Content-Type application/json e Origin igual ao
+ *     do painel (barra CSRF a partir de outro site aberto no navegador).
+ *  5. Corpo JSON de até 4 KB; cada campo validado.
+ *  6. Erro para o navegador sem stack trace nem detalhe interno.
+ *  7. CSP sem script inline; nenhum dado vindo do cliente é tratado como HTML.
+ */
+'use strict';
+
+const path = require('path');
+const crypto = require('crypto');
+const express = require('express');
+
+const config = require('./config');
+const { redigirTelefone } = require('./log');
+const { MAX_TEXTO } = require('./mensagem');
+
+const PUBLICO = path.join(config.RAIZ, 'public');
+
+const CSP = [
+  "default-src 'none'",
+  "script-src 'self'",
+  "style-src 'self'",
+  "img-src 'self' data:",
+  "connect-src 'self'",
+  "base-uri 'none'",
+  "form-action 'none'",
+  "frame-ancestors 'none'",
+].join('; ');
+
+/** Comparação em tempo constante (hash antes, para tamanhos diferentes não vazarem). */
+function segredoIgual(recebido, esperado) {
+  const a = crypto.createHash('sha256').update(String(recebido || ''), 'utf8').digest();
+  const b = crypto.createHash('sha256').update(String(esperado || ''), 'utf8').digest();
+  return crypto.timingSafeEqual(a, b) && !!esperado;
+}
+
+class ErroEntrada extends Error {
+  constructor(mensagem) {
+    super(mensagem);
+    this.status = 400;
+    this.publico = true;
+  }
+}
+
+function texto(corpo, campo, max) {
+  const v = corpo[campo];
+  if (typeof v !== 'string') throw new ErroEntrada('Campo "' + campo + '" ausente ou inválido.');
+  if (v.length > max) throw new ErroEntrada('Campo "' + campo + '" grande demais.');
+  return v;
+}
+
+function telefoneTeste(corpo) {
+  const d = config.limparNumero(texto(corpo, 'telefone', 30));
+  if (d.length !== 10 && d.length !== 11) throw new ErroEntrada('Telefone de teste inválido. Use DDD + número.');
+  return d;
+}
+
+/**
+ * criarServidor({ cfg, conversa, whatsapp, planilha, estado, log, salvarNumero })
+ * cfg: objeto de config.ler() (host, porta, token...).
+ */
+function criarServidor({ cfg, conversa, whatsapp, planilha, estado, log, salvarNumero }) {
+  const registrar = log || (() => {});
+  const app = express();
+  app.disable('x-powered-by');
+  app.set('trust proxy', false);
+  app.set('etag', false);
+
+  const local = config.ehHostLocal(cfg.painelHost);
+  const nomesLocais = ['127.0.0.1', 'localhost', '[::1]'];
+  const hostValido = (h) => nomesLocais.some((n) => String(h || '').toLowerCase() === n + ':' + cfg.painelPorta);
+  const origemValida = (o) => nomesLocais.some((n) => String(o || '').toLowerCase() === 'http://' + n + ':' + cfg.painelPorta);
+
+  // --- cabeçalhos de segurança em tudo ---
+  app.use((req, res, next) => {
+    res.set({
+      'Content-Security-Policy': CSP,
+      'X-Content-Type-Options': 'nosniff',
+      'X-Frame-Options': 'DENY',
+      'Referrer-Policy': 'no-referrer',
+      'Cross-Origin-Opener-Policy': 'same-origin',
+      'Cross-Origin-Resource-Policy': 'same-origin',
+      'Cache-Control': 'no-store',
+    });
+    next();
+  });
+
+  // --- 2) Host (anti DNS rebinding) quando o painel é local ---
+  app.use((req, res, next) => {
+    if (local && !hostValido(req.headers.host)) {
+      return res.status(421).json({ ok: false, erro: 'Host não permitido.' });
+    }
+    next();
+  });
+
+  // --- 3) Token (se configurado) para toda a API ---
+  app.use('/api', (req, res, next) => {
+    if (!cfg.painelToken) return next();
+    const m = String(req.headers.authorization || '').match(/^Bearer (.+)$/);
+    if (m && segredoIgual(m[1], cfg.painelToken)) return next();
+    return res.status(401).json({ ok: false, erro: 'Token do painel ausente ou incorreto.' });
+  });
+
+  // --- 4) Escritas: só JSON e só da própria origem ---
+  app.use('/api', (req, res, next) => {
+    if (req.method === 'GET' || req.method === 'HEAD') return next();
+    if (req.method !== 'POST') return res.status(405).json({ ok: false, erro: 'Método não permitido.' });
+    if (!req.is('application/json')) return res.status(415).json({ ok: false, erro: 'Use Content-Type: application/json.' });
+    const origem = req.headers.origin;
+    const site = req.headers['sec-fetch-site'];
+    if (site && site !== 'same-origin' && site !== 'none') {
+      return res.status(403).json({ ok: false, erro: 'Origem não permitida.' });
+    }
+    if (origem !== undefined && local && !origemValida(origem)) {
+      return res.status(403).json({ ok: false, erro: 'Origem não permitida.' });
+    }
+    next();
+  });
+
+  // --- 5) Corpo JSON pequeno ---
+  app.use('/api', express.json({ limit: '4kb', strict: true, type: 'application/json' }));
+
+  app.use(express.static(PUBLICO, { index: 'painel.html', maxAge: 0, dotfiles: 'deny', redirect: false }));
+
+  app.get('/saude', (req, res) => res.json({ ok: true }));
+
+  app.get('/api/status', (req, res) => {
+    res.json({
+      ok: true,
+      nome: cfg.nomePainel,
+      pausaMinutos: cfg.pausaHumanaMinutos,
+      chaveBot: !!cfg.chaveBot,
+      planilhaConfigurada: planilha.configurada,
+      planilha: planilha.ultimoDiagnostico(),
+      whatsapp: whatsapp.resumo(),
+      conversas: estado.resumo(redigirTelefone, 30),
+      exposto: !local,
+    });
+  });
+
+  app.post('/api/simular', async (req, res) => {
+    const corpo = req.body || {};
+    const msg = texto(corpo, 'texto', MAX_TEXTO).trim();
+    if (!msg) throw new ErroEntrada('Texto vazio.');
+    const tel = telefoneTeste(corpo);
+    const r = await conversa.simular(msg, tel);
+    res.json({ ok: true, mensagens: (r.mensagens || []).map(String), etapa: String(r.etapa || '') });
+  });
+
+  app.post('/api/simular/reiniciar', (req, res) => {
+    conversa.esquecerSimulacao(telefoneTeste(req.body || {}));
+    res.json({ ok: true });
+  });
+
+  app.post('/api/numero', async (req, res) => {
+    const novo = config.numeroComPais(texto(req.body || {}, 'numero', 30));
+    if (!novo) throw new ErroEntrada('Número inválido. Use 55 + DDD + número.');
+    salvarNumero(novo);
+    registrar('[painel] número do bot trocado para', redigirTelefone(novo), '- nova sessão');
+    await whatsapp.trocarNumero(novo);
+    res.json({ ok: true, numero: novo });
+  });
+
+  app.post('/api/conectar', async (req, res) => {
+    await whatsapp.iniciar();
+    res.json({ ok: true });
+  });
+
+  app.post('/api/reparar', async (req, res) => {
+    await whatsapp.limparSessao();
+    await whatsapp.iniciar();
+    res.json({ ok: true });
+  });
+
+  app.post('/api/desconectar', async (req, res) => {
+    await whatsapp.desconectar();
+    res.json({ ok: true });
+  });
+
+  app.post('/api/planilha/testar', async (req, res) => {
+    planilha.limparCache();
+    res.json(await planilha.testar({ forcar: true }));
+  });
+
+  app.use((req, res) => res.status(404).json({ ok: false, erro: 'Não encontrado.' }));
+
+  // --- 6) Erros: resposta genérica, detalhe só no log (redigido) ---
+  // eslint-disable-next-line no-unused-vars
+  app.use((err, req, res, next) => {
+    if (err && err.publico) return res.status(err.status).json({ ok: false, erro: err.message });
+    if (err && err.type === 'entity.too.large') return res.status(413).json({ ok: false, erro: 'Corpo grande demais.' });
+    if (err && err.type === 'entity.parse.failed') return res.status(400).json({ ok: false, erro: 'JSON inválido.' });
+    if (err && err.status >= 400 && err.status < 500) return res.status(err.status).json({ ok: false, erro: 'Pedido inválido.' });
+    registrar('[painel] erro interno em', req.method, req.path, '-', err && err.message);
+    res.status(500).json({ ok: false, erro: 'Erro interno. Veja o terminal do bot.' });
+  });
+
+  return app;
+}
+
+module.exports = { criarServidor, segredoIgual };

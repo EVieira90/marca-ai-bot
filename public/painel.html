@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Marca Aí Bot</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="painel.css">
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="logo" aria-hidden="true">✂</div>
+    <div>
+      <h1 id="nome">Marca Aí Bot</h1>
+      <p>Painel local do bot de WhatsApp</p>
+    </div>
+    <div class="pill"><span class="dot" id="dot"></span><span id="statusTxt">carregando…</span></div>
+  </header>
+
+  <section class="card alerta-card" id="boxToken" hidden>
+    <h2>Token do painel</h2>
+    <p class="sub">Este painel exige o PAINEL_TOKEN do .env. Ele fica só nesta aba do navegador.</p>
+    <form id="formToken" class="linha">
+      <input id="token" type="password" autocomplete="off" placeholder="cole o token" aria-label="Token do painel">
+      <button type="submit">Entrar</button>
+    </form>
+  </section>
+
+  <section class="card aviso" id="boxExposto" hidden>
+    ⚠ O painel está exposto na rede (PAINEL_EXPOR_REDE=sim). Qualquer pessoa com o token controla o bot.
+  </section>
+
+  <div class="grade">
+    <div>
+      <section class="card">
+        <h2>WhatsApp</h2>
+        <p class="sub" id="subConexao">—</p>
+
+        <div id="boxConectado" hidden>
+          <dl class="kv">
+            <dt>Número</dt><dd id="numero">—</dd>
+            <dt>Conectado há</dt><dd id="uptime">—</dd>
+            <dt>Mensagens</dt><dd id="msgs">—</dd>
+            <dt>Ignoradas / bloqueadas</dt><dd id="filtradas">—</dd>
+          </dl>
+          <p class="aviso" id="avisoNumero" hidden>
+            O número conectado é diferente do BOT_NUMERO do .env.
+            <button id="btnUsarConectado" type="button">Usar este número no .env</button>
+          </p>
+        </div>
+
+        <div id="boxPareando" hidden>
+          <p>No celular do número do bot: <b>WhatsApp › Aparelhos conectados › Conectar com número de telefone</b> e digite:</p>
+          <p class="codigo" id="codigo">—</p>
+        </div>
+
+        <div id="boxQr" hidden>
+          <p>No celular do bot: <b>Aparelhos conectados › Conectar aparelho</b> e leia o QR:</p>
+          <img id="qr" alt="QR Code de pareamento" width="260" height="260">
+        </div>
+
+        <p class="erro" id="erroConexao" hidden></p>
+
+        <div class="linha botoes">
+          <button id="btnConectar" type="button">Conectar</button>
+          <button id="btnReparar" type="button">Reparear (apaga a sessão)</button>
+          <button id="btnDesconectar" type="button">Desconectar</button>
+        </div>
+
+        <form id="formNumero" class="linha">
+          <input id="novoNumero" type="tel" inputmode="numeric" maxlength="20" placeholder="55 + DDD + número" aria-label="Novo número do bot">
+          <button type="submit">Trocar número do bot</button>
+        </form>
+      </section>
+
+      <section class="card">
+        <h2>Planilha</h2>
+        <p class="sub">Google Sheets via Apps Script (diagnóstico guardado por 60 s)</p>
+        <dl class="kv">
+          <dt>Status</dt><dd id="plStatus">—</dd>
+          <dt>Barbearia</dt><dd id="plNome">—</dd>
+          <dt>Barbeiros ativos</dt><dd id="plEquipe">—</dd>
+          <dt>Resposta</dt><dd id="plMs">—</dd>
+          <dt>Chave do bot</dt><dd id="plChave">—</dd>
+        </dl>
+        <div class="linha botoes"><button id="btnPlanilha" type="button">Testar agora</button></div>
+      </section>
+
+      <section class="card">
+        <h2>Conversas recentes</h2>
+        <p class="sub">Telefones aparecem só com os 4 últimos dígitos.</p>
+        <ul class="lista" id="conversas"><li>nenhuma ainda</li></ul>
+      </section>
+    </div>
+
+    <div>
+      <section class="card">
+        <h2>Testar a conversa</h2>
+        <p class="sub">Mesmo cérebro do WhatsApp, sem enviar nada a ninguém.
+          <b>Atenção:</b> confirmar um horário aqui grava na planilha configurada (origem "painel").</p>
+        <form id="formSim" class="linha">
+          <input id="tel" type="tel" inputmode="numeric" maxlength="20" value="(11) 90000-0000" aria-label="Telefone de teste">
+          <button id="btnReiniciar" type="button">Nova conversa</button>
+        </form>
+        <div class="celular">
+          <div class="conversa" id="conversa" aria-live="polite"></div>
+          <form class="enviar" id="formMsg">
+            <input id="texto" type="text" maxlength="500" autocomplete="off" placeholder="Mensagem" aria-label="Mensagem">
+            <button type="submit">Enviar</button>
+          </form>
+        </div>
+        <div class="atalhos" id="atalhos">
+          <button type="button" data-t="oi">oi</button>
+          <button type="button" data-t="1">1</button>
+          <button type="button" data-t="2">2</button>
+          <button type="button" data-t="amanhã">amanhã</button>
+          <button type="button" data-t="10h">10h</button>
+          <button type="button" data-t="0">0 (voltar)</button>
+          <button type="button" data-t="cancelar">cancelar</button>
+        </div>
+      </section>
+    </div>
+  </div>
+  <p class="rodape">Deixe o processo rodando (npm start) e o bot atende 24h, com ou sem o painel aberto.</p>
+</div>
+<script src="painel.js"></script>
+</body>
+</html>
