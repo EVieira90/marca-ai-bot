@@ -120,37 +120,40 @@
     if (s.planilhaModo === 'compatibilidade') tag($('plModo'), 'warn', '2 chamadas em paralelo (republique o Codigo.gs)');
     else tag($('plModo'), 'ok', '1 chamada (contexto)');
 
-    const ul = $('conversas');
+    renderPausadas(s.conversas || []);
+  }
+
+  /** "14:30" se for hoje; "05/12 14:30" se for outro dia. */
+  function ateQuando(ms) {
+    const d = new Date(ms);
+    const hhmm = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+    if (d.toDateString() === new Date().toDateString()) return hhmm;
+    return String(d.getDate()).padStart(2, '0') + '/' + String(d.getMonth() + 1).padStart(2, '0') + ' ' + hhmm;
+  }
+
+  /** Configuração › Conversas pausadas: telefone mascarado, até quando e Retomar. */
+  function renderPausadas(conversas) {
+    const ul = $('pausadas');
     ul.textContent = '';
-    const lista = s.conversas || [];
+    const lista = conversas.filter((c) => c && c.pausado);
     if (!lista.length) {
-      const li = document.createElement('li');
-      li.textContent = 'nenhuma ainda';
-      ul.appendChild(li);
+      ul.appendChild(el('li', 'vazio', 'Nenhuma conversa pausada.'));
+      return;
     }
     lista.forEach((c) => {
-      const li = document.createElement('li');
-      const a = document.createElement('span');
-      a.textContent = c.telefone + (c.apelido ? ' · ' + c.apelido : '');
-      const b = document.createElement('span');
-      if (c.pausado) {
-        const ate = Number(c.pausadoAte) ? new Date(Number(c.pausadoAte)) : null;
-        const hhmm = ate ? ' até ' + String(ate.getHours()).padStart(2, '0') + ':' + String(ate.getMinutes()).padStart(2, '0') : '';
-        b.className = 'pausado';
-        b.textContent = 'pausado' + hhmm + ' (dono atendendo) ';
-        if (typeof c.id === 'string' && c.id) {
-          const btn = document.createElement('button');
-          btn.type = 'button';
-          btn.className = 'mini';
-          btn.textContent = 'Retomar';
-          btn.title = 'O bot volta a responder esta conversa agora';
-          btn.onclick = () => acao(btn, '/api/conversas/pausa', { id: c.id, minutos: 0 });
-          b.appendChild(btn);
-        }
-      } else {
-        b.textContent = c.etapa;
+      const li = el('li', 'pausada');
+      const quem = el('span', '', String(c.telefone || '—') + (c.apelido ? ' · ' + c.apelido : ''));
+      const lado = el('span', 'pausado');
+      const ate = Number(c.pausadoAte);
+      lado.appendChild(document.createTextNode(ate ? 'pausada até ' + ateQuando(ate) : 'pausada'));
+      if (typeof c.id === 'string' && c.id) {
+        const btn = el('button', 'mini', 'Retomar');
+        btn.type = 'button';
+        btn.title = 'O bot volta a responder esta conversa agora';
+        btn.onclick = () => acao(btn, '/api/conversas/pausa', { id: c.id, minutos: 0 });
+        lado.appendChild(btn);
       }
-      li.append(a, b);
+      li.append(quem, lado);
       ul.appendChild(li);
     });
   }
@@ -184,25 +187,10 @@
     };
   });
 
-  // --- agenda ---
-  const DIAS = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'];
-  const VAZIO = {
-    hoje: 'Nenhum horário agendado para hoje.',
-    '7dias': 'Nenhum horário agendado nos próximos 7 dias.',
-    todos: 'Nenhum horário agendado daqui para frente.',
-  };
-  let periodo = 'hoje';
-  try { periodo = sessionStorage.getItem('agendaPeriodo') || 'hoje'; } catch (e) { periodo = 'hoje'; }
-  if (!VAZIO[periodo]) periodo = 'hoje';
+  // --- agenda: sempre todos os agendados de hoje em diante ---
+  const DIAS = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'];
+  const ORIGENS = { whatsapp: 'WhatsApp', painel: 'Painel', site: 'Site' };
   let pedidoAgenda = 0;
-
-  /** "agora" em São Paulo como "yyyy-MM-dd HH:mm" (o navegador pode estar em outro fuso). */
-  function agoraSP() {
-    const p = {};
-    new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit',
-      hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date()).forEach((x) => { p[x.type] = x.value; });
-    return p.year + '-' + p.month + '-' + p.day + ' ' + p.hour + ':' + p.minute;
-  }
 
   function somarDias(iso, n) {
     const [a, m, d] = iso.split('-').map(Number);
@@ -210,12 +198,18 @@
     return x.getFullYear() + '-' + String(x.getMonth() + 1).padStart(2, '0') + '-' + String(x.getDate()).padStart(2, '0');
   }
 
-  /** "hoje", "amanhã" ou "sex, 11/12". */
+  /** "hoje", "amanhã" ou o dia da semana por extenso ("sexta"). */
   function nomeDia(iso, hoje) {
     if (iso === hoje) return 'hoje';
     if (iso === somarDias(hoje, 1)) return 'amanhã';
     const [a, m, d] = iso.split('-').map(Number);
-    return DIAS[new Date(a, m - 1, d, 12).getDay()] + ', ' + String(d).padStart(2, '0') + '/' + String(m).padStart(2, '0');
+    return DIAS[new Date(a, m - 1, d, 12).getDay()] || '—';
+  }
+
+  /** "2026-12-11" → "11/12". */
+  function dataCurta(iso) {
+    const [, m, d] = iso.split('-');
+    return d && m ? d + '/' + m : '—';
   }
 
   function el(tag, classe, texto) {
@@ -225,20 +219,36 @@
     return e;
   }
 
-  /** Um agendamento. Todo dado da planilha entra por textContent. */
-  function itemAgenda(a, hoje, comDia) {
-    const li = el('li', 'item' + (a.status === 'cancelado' ? ' cancelado' : ''));
+  /** Campo pequeno "Rótulo / valor" abaixo do título da linha. */
+  function campo(dl, rotulo, valor) {
+    const div = el('div', 'campo');
+    div.append(el('dt', '', rotulo), el('dd', '', valor));
+    dl.appendChild(div);
+  }
+
+  /**
+   * Um agendamento. Esquerda: dia (HOJE/AMANHÃ/SEXTA) sobre a data DD/MM.
+   * Direita: hora e cliente; abaixo, campos rotulados.
+   * Todo dado da planilha entra por textContent.
+   */
+  function itemAgenda(a, hoje) {
+    const cancelado = a.status === 'cancelado';
+    const li = el('li', 'item' + (cancelado ? ' cancelado' : ''));
+    const data = String(a.data || '');
     const quando = el('div', 'quando');
-    if (comDia) quando.appendChild(el('span', 'dia', nomeDia(a.data, hoje)));
-    quando.appendChild(el('span', 'hora', a.hora));
-    const quem = el('div', 'quem');
-    quem.appendChild(el('span', 'nome', a.apelido || 'sem apelido'));
-    quem.appendChild(el('span', 'tel', fmtNum(a.telefone)));
-    const extra = el('div', 'extra');
-    if (a.barbeiro) extra.appendChild(el('span', '', 'com ' + a.barbeiro));
-    if (a.origem) extra.appendChild(el('span', '', 'via ' + a.origem));
-    if (a.status === 'cancelado') extra.appendChild(el('span', 'tag err', 'cancelado'));
-    li.append(quando, quem, extra);
+    quando.append(el('span', 'dia', nomeDia(data, hoje)), el('span', 'data', dataCurta(data)));
+    const corpo = el('div', 'corpo');
+    const titulo = el('div', 'titulo');
+    titulo.appendChild(el('span', 'hora', a.hora));
+    titulo.appendChild(el('span', 'nome', a.apelido || 'sem apelido'));
+    if (cancelado) titulo.appendChild(el('span', 'tag err', 'cancelado'));
+    const campos = el('dl', 'campos');
+    campo(campos, 'Barbeiro', a.barbeiro || '—');
+    const origem = String(a.origem || '').toLowerCase();
+    campo(campos, 'Origem', ORIGENS[origem] || a.origem || '—');
+    campo(campos, 'Telefone', fmtNum(a.telefone));
+    corpo.append(titulo, campos);
+    li.append(quando, corpo);
     return li;
   }
 
@@ -247,62 +257,42 @@
     ul.appendChild(el('li', 'vazio', texto));
   }
 
-  /** Agendados: separados por dia quando o período tem mais de um dia. */
-  function renderAgendados(lista, hoje) {
-    const ul = $('agAgendados');
-    $('agQtd').textContent = '(' + lista.length + ')';
-    if (!lista.length) return vazio(ul, VAZIO[periodo]);
+  function renderLista(ul, lista, hoje, textoVazio) {
+    if (!lista.length) return vazio(ul, textoVazio);
     ul.textContent = '';
-    let diaAtual = '';
-    lista.forEach((a) => {
-      if (periodo !== 'hoje' && a.data !== diaAtual) {
-        diaAtual = a.data;
-        ul.appendChild(el('li', 'cabecalho-dia', nomeDia(a.data, hoje)));
-      }
-      ul.appendChild(itemAgenda(a, hoje, false));
-    });
+    lista.forEach((a) => ul.appendChild(itemAgenda(a, hoje)));
+  }
+
+  /** Agendados por data e hora (a planilha já manda assim; ordenar de novo não custa). */
+  function renderAgendados(lista, hoje) {
+    $('agQtd').textContent = '(' + lista.length + ')';
+    const ordenada = lista.slice().sort((x, y) => (x.data + ' ' + x.hora < y.data + ' ' + y.hora ? -1 : x.data + ' ' + x.hora > y.data + ' ' + y.hora ? 1 : 0));
+    renderLista($('agAgendados'), ordenada, hoje, 'Nenhum horário agendado daqui para frente.');
   }
 
   function renderCancelados(lista, hoje) {
-    const ul = $('agCancelados');
     $('agQtdCanc').textContent = '(' + lista.length + ')';
-    if (!lista.length) return vazio(ul, 'Nenhum cancelamento no período.');
-    ul.textContent = '';
-    lista.forEach((a) => ul.appendChild(itemAgenda(a, hoje, true)));
-  }
-
-  /** "4 agendados · próximo hoje às 14:30". */
-  function renderResumo(lista, hoje) {
-    const n = lista.length;
-    const agora = agoraSP();
-    const proximo = lista.find((a) => a.data + ' ' + a.hora >= agora);
-    let t = n === 0 ? 'Nenhum agendado' : n === 1 ? '1 agendado' : n + ' agendados';
-    if (proximo) t += ' · próximo ' + nomeDia(proximo.data, hoje) + ' às ' + proximo.hora;
-    else if (n) t += ' · nenhum horário restante';
-    $('agResumo').textContent = t;
+    renderLista($('agCancelados'), lista, hoje, 'Nenhum cancelamento de hoje em diante.');
   }
 
   async function carregarAgenda(forcar) {
     const meu = ++pedidoAgenda;
-    document.querySelectorAll('.filtro').forEach((b) => b.setAttribute('aria-pressed', String(b.getAttribute('data-periodo') === periodo)));
     $('btnAgAtualizar').disabled = true;
     const pedir = (status) => forcar
-      ? api('POST', '/api/agendamentos/atualizar', { periodo, status })
-      : api('GET', '/api/agendamentos?periodo=' + encodeURIComponent(periodo) + '&status=' + status);
+      ? api('POST', '/api/agendamentos/atualizar', { periodo: 'todos', status })
+      : api('GET', '/api/agendamentos?periodo=todos&status=' + status);
     try {
       const [ag, ca] = await Promise.all([pedir('confirmado'), pedir('cancelado')]);
-      if (meu !== pedidoAgenda) return; // outro filtro foi escolhido no meio do caminho
+      if (meu !== pedidoAgenda) return; // um pedido mais novo já saiu
       const erro = (!ag.ok && ag.erro) || (!ca.ok && ca.erro) || '';
       $('agErro').hidden = !erro;
       $('agErro').textContent = erro;
       if (ag.ok) {
-        renderAgendados(ag.agendamentos || [], ag.hoje);
-        renderResumo(ag.agendamentos || [], ag.hoje);
+        const lista = ag.agendamentos || [];
+        renderAgendados(lista, ag.hoje);
         const d = new Date(ag.atualizadoEm || Date.now());
-        $('agAtualizado').textContent = 'Lido da planilha às ' + String(d.getHours()).padStart(2, '0') + ':' +
-          String(d.getMinutes()).padStart(2, '0') + '. Atualiza sozinho a cada 60 s.';
-      } else {
-        $('agResumo').textContent = 'Agenda indisponível';
+        $('agAtualizado').textContent = 'Atualizado às ' + String(d.getHours()).padStart(2, '0') + ':' +
+          String(d.getMinutes()).padStart(2, '0') + '.';
       }
       if (ca.ok) renderCancelados(ca.agendamentos || [], ca.hoje);
     } catch (e) {
@@ -315,13 +305,20 @@
     }
   }
 
-  document.querySelectorAll('.filtro').forEach((b) => {
-    b.onclick = () => {
-      periodo = b.getAttribute('data-periodo');
-      try { sessionStorage.setItem('agendaPeriodo', periodo); } catch (e) { /* só nesta página */ }
-      carregarAgenda(false);
+  /** Expandir/recolher seção: seta ▾/▸ + aria-expanded (não depende de cor). */
+  function ligarSecao(botao) {
+    const alvo = $(botao.getAttribute('aria-controls'));
+    const aplicar = (aberta) => {
+      botao.setAttribute('aria-expanded', String(aberta));
+      botao.querySelector('.seta').textContent = aberta ? '▾' : '▸';
+      alvo.hidden = !aberta;
     };
-  });
+    aplicar(botao.getAttribute('aria-expanded') === 'true');
+    botao.onclick = () => aplicar(botao.getAttribute('aria-expanded') !== 'true');
+  }
+  ligarSecao($('tgAgendados'));
+  ligarSecao($('tgCancelados'));
+
   $('btnAgAtualizar').onclick = () => carregarAgenda(true);
   setInterval(() => { if (!document.hidden && !$('telaAgenda').hidden) carregarAgenda(false); }, 60000);
 
