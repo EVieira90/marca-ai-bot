@@ -44,30 +44,37 @@
           <h2>Agenda</h2>
           <p class="resumo" id="agResumo" aria-live="polite">carregando…</p>
         </div>
-        <div class="linha filtros" role="group" aria-label="Período">
-          <button type="button" class="filtro" data-periodo="hoje">Hoje</button>
-          <button type="button" class="filtro" data-periodo="7dias">Próximos 7 dias</button>
-          <button type="button" class="filtro" data-periodo="todos">Todos os futuros</button>
+        <div class="linha">
           <button type="button" id="btnAgAtualizar">Atualizar</button>
         </div>
       </div>
       <p class="sub" id="agAtualizado">Lido da planilha a cada 60 s.</p>
       <p class="erro" id="agErro" hidden></p>
+    </section>
 
-      <h3>Agendados <span class="contador" id="agQtd"></span></h3>
+    <section class="card secao">
+      <h3>
+        <button type="button" class="secao-toggle" id="tgAgendados" aria-expanded="true" aria-controls="agAgendados">
+          <span class="seta" aria-hidden="true">▾</span>
+          <span>Agendados <span class="contador" id="agQtd"></span></span>
+          <span class="secao-acao">recolher</span>
+        </button>
+      </h3>
       <ul class="agenda" id="agAgendados"></ul>
     </section>
 
-    <section class="card">
-      <h3>Cancelados <span class="contador" id="agQtdCanc"></span></h3>
-      <p class="sub">No mesmo período, do mais recente para o mais antigo (até 50).</p>
-      <ul class="agenda" id="agCancelados"></ul>
-    </section>
-
-    <section class="card">
-      <h2>Conversas recentes</h2>
-      <p class="sub">Telefones aparecem só com os 4 últimos dígitos.</p>
-      <ul class="lista" id="conversas"><li>nenhuma ainda</li></ul>
+    <section class="card secao">
+      <h3>
+        <button type="button" class="secao-toggle" id="tgCancelados" aria-expanded="false" aria-controls="agCanceladosCorpo">
+          <span class="seta" aria-hidden="true">▸</span>
+          <span>Cancelados <span class="contador" id="agQtdCanc"></span></span>
+          <span class="secao-acao">expandir</span>
+        </button>
+      </h3>
+      <div id="agCanceladosCorpo" hidden>
+        <p class="sub">De hoje em diante, do mais distante para o mais próximo (até 50).</p>
+        <ul class="agenda" id="agCancelados"></ul>
+      </div>
     </section>
   </main>
 
@@ -112,6 +119,13 @@
           <input id="novoNumero" type="tel" inputmode="numeric" maxlength="20" placeholder="55 + DDD + número" aria-label="Novo número do bot">
           <button type="submit">Trocar número do bot</button>
         </form>
+      </section>
+
+      <section class="card">
+        <h2>Conversas pausadas</h2>
+        <p class="sub">Quando o dono responde um cliente pelo celular, o bot fica quieto naquela conversa por um tempo.
+          Telefones aparecem só com os 4 últimos dígitos.</p>
+        <ul class="lista" id="pausadas"><li>Nenhuma conversa pausada.</li></ul>
       </section>
 
       <section class="card">

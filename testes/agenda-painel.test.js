@@ -310,14 +310,54 @@ describe('telas do painel', () => {
   const html = fs.readFileSync(path.join(pub, 'painel.html'), 'utf8');
   const js = fs.readFileSync(path.join(pub, 'painel.js'), 'utf8');
 
-  test('Agenda é a tela inicial; WhatsApp, Planilha e Testar a conversa ficam em Configuração', () => {
-    const agenda = html.slice(html.indexOf('id="telaAgenda"'), html.indexOf('id="telaConfig"'));
-    const configuracao = html.slice(html.indexOf('id="telaConfig"'));
+  const agenda = html.slice(html.indexOf('id="telaAgenda"'), html.indexOf('id="telaConfig"'));
+  const configuracao = html.slice(html.indexOf('id="telaConfig"'));
+
+  test('Agenda é a tela inicial; WhatsApp, Planilha, Conversas pausadas e Testar a conversa ficam em Configuração', () => {
     assert.match(html, /id="telaConfig" hidden/);
     assert.doesNotMatch(html, /id="telaAgenda"[^>]*hidden/);
-    for (const id of ['agAgendados', 'agCancelados', 'conversas', 'btnAgAtualizar']) assert.ok(agenda.includes('id="' + id + '"'), id);
-    for (const t of ['<h2>WhatsApp</h2>', '<h2>Planilha</h2>', '<h2>Testar a conversa</h2>']) assert.ok(configuracao.includes(t), t);
-    assert.ok(agenda.indexOf('agCancelados') < agenda.indexOf('id="conversas"'), 'conversas no rodapé da agenda');
+    for (const id of ['agAgendados', 'agCancelados', 'btnAgAtualizar']) assert.ok(agenda.includes('id="' + id + '"'), id);
+    for (const t of ['<h2>WhatsApp</h2>', '<h2>Planilha</h2>', '<h2>Conversas pausadas</h2>', '<h2>Testar a conversa</h2>']) {
+      assert.ok(configuracao.includes(t), t);
+    }
+  });
+
+  test('Agenda sem filtros de período e sem a lista de conversas recentes', () => {
+    assert.doesNotMatch(agenda, /data-periodo|Hoje<\/button>|Próximos 7 dias|Todos os futuros/);
+    assert.doesNotMatch(agenda, /id="conversas"|Conversas recentes/);
+    assert.doesNotMatch(js, /\.filtro|agendaPeriodo|cabecalho-dia/);
+    // sempre todos os futuros, nas duas formas de leitura
+    assert.match(js, /periodo: 'todos'/);
+    assert.match(js, /'\/api\/agendamentos\?periodo=todos&status='/);
+  });
+
+  test('linhas com campos rotulados, sem "com" nem "via" colados no texto', () => {
+    for (const rotulo of ["'Barbeiro'", "'Origem'"]) assert.ok(js.includes('campo(campos, ' + rotulo), rotulo);
+    assert.match(js, /whatsapp: 'WhatsApp', painel: 'Painel', site: 'Site'/);
+    assert.doesNotMatch(js, /'com ' \+|'via ' \+/);
+  });
+
+  test('seções Agendados e Cancelados expansíveis, com contagem; Cancelados começa recolhido', () => {
+    const botao = (id) => (agenda.match(new RegExp('<button[^>]*id="' + id + '"[^>]*>')) || [''])[0];
+    const ag = botao('tgAgendados');
+    const ca = botao('tgCancelados');
+    assert.match(ag, /aria-expanded="true"/);
+    assert.match(ag, /aria-controls="agAgendados"/);
+    assert.match(ca, /aria-expanded="false"/);
+    assert.match(ca, /aria-controls="agCanceladosCorpo"/);
+    assert.match(agenda, /<div id="agCanceladosCorpo" hidden>/);
+    assert.ok(agenda.indexOf('id="agCancelados"') > agenda.indexOf('id="agCanceladosCorpo"'), 'lista de cancelados dentro do corpo recolhível');
+    for (const id of ['agQtd', 'agQtdCanc']) assert.ok(agenda.includes('id="' + id + '"'), id);
+    // estado também por texto e seta, não só por cor
+    assert.match(js, /aberta \? 'recolher' : 'expandir'/);
+    assert.match(js, /aberta \? '▾' : '▸'/);
+  });
+
+  test('Conversas pausadas em Configuração: Retomar pela rota existente e estado vazio', () => {
+    assert.ok(configuracao.includes('id="pausadas"'));
+    assert.match(js, /filter\(\(c\) => c && c\.pausado\)/);
+    assert.match(js, /acao\(btn, '\/api\/conversas\/pausa', \{ id: c\.id, minutos: 0 \}\)/);
+    assert.match(js, /'Nenhuma conversa pausada\.'/);
   });
 
   test('painel sem innerHTML; cancelado marcado por rótulo de texto, não só por cor', () => {
