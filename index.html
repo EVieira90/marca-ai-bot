@@ -80,7 +80,13 @@
 var $ = function (id) { return document.getElementById(id); };
 var MESES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
 var url = new URLSearchParams(location.search);
-var slug = (url.get('b') || '').trim().toLowerCase();
+// A barbearia vem do link: .../barbearia-do-ze (no site publicado) ou ?b=barbearia-do-ze (no computador).
+function slugDoCaminho() {
+  var partes = location.pathname.split('/').filter(Boolean);
+  var ultima = decodeURIComponent(partes[partes.length - 1] || '');
+  return /\./.test(ultima) || ultima === 'marca-ai-bot' ? '' : ultima;
+}
+var slug = (url.get('b') || slugDoCaminho()).trim().toLowerCase();
 var loja = null;   // { barbearia, barbeiros, ocupados } vindo da planilha
 var escolha = { barbeiro: 'qualquer', data: null, hora: null };
 

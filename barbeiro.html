@@ -219,9 +219,10 @@ function desenharLista(lista) {
   $('contador').textContent = ordenada.length + (ordenada.length === 1 ? ' cliente' : ' clientes');
 }
 
+// No site publicado o link é .../barbearia-do-ze; aberto do computador (file://), usa ?b=.
 function linkDoCliente(s) {
-  var base = location.href.replace(/[?#].*$/, '').replace(/barbeiro\.html$/, 'index.html');
-  return base + '?b=' + encodeURIComponent(s);
+  var pasta = location.href.replace(/[?#].*$/, '').replace(/[^\/]*$/, '');
+  return location.protocol === 'file:' ? pasta + 'index.html?b=' + encodeURIComponent(s) : pasta + encodeURIComponent(s);
 }
 
 function desenharLoja(r) {
