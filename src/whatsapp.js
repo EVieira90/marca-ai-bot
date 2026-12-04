@@ -387,6 +387,33 @@ class WhatsApp {
     }
   }
 
+  /**
+   * Aviso do dono ao cliente (painel: reagendado/cancelado). Uma tentativa só, sem fila:
+   * desconectado ou falhou = { enviado: false, motivo } e quem chama informa o dono.
+   * telefone: número nacional ou com 55. Nunca entra completo no log.
+   */
+  async enviarAviso(telefone, texto) {
+    if (this.info.status !== 'conectado' || !this.sock) return { enviado: false, motivo: 'O WhatsApp do bot está desconectado.' };
+    let d = String(telefone || '').replace(/\D/g, '');
+    if (d.length === 10 || d.length === 11) d = '55' + d;
+    if (!/^55\d{10,11}$/.test(d)) return { enviado: false, motivo: 'Telefone do cliente inválido.' };
+    let jid = d + '@s.whatsapp.net';
+    // Celular brasileiro com/sem o 9: o WhatsApp diz qual JID existe de verdade.
+    if (typeof this.sock.onWhatsApp === 'function') {
+      try {
+        const [r] = (await this.sock.onWhatsApp(jid)) || [];
+        if (r && r.exists === false) return { enviado: false, motivo: 'Esse número não tem WhatsApp.' };
+        if (r && r.exists && typeof r.jid === 'string' && /@s\.whatsapp\.net$/.test(r.jid)) jid = r.jid;
+      } catch (e) {
+        /* consulta opcional: segue com o número como está */
+      }
+    }
+    const enviada = await this.enviar(jid, texto);
+    if (!enviada) return { enviado: false, motivo: 'O WhatsApp não aceitou a mensagem agora.' };
+    this.log('[whatsapp] aviso do dono enviado para', redigirTelefone(d));
+    return { enviado: true, motivo: '' };
+  }
+
   async desconectar() {
     try {
       if (this.sock) await this.sock.logout();

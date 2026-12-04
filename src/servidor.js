@@ -22,6 +22,8 @@ const config = require('./config');
 const { redigirTelefone } = require('./log');
 const { MAX_TEXTO } = require('./mensagem');
 const relogio = require('./relogio');
+const Agenda = require('./agenda');
+const { textoAviso, TIPOS: TIPOS_AVISO } = require('./avisos');
 
 const PUBLICO = path.join(config.RAIZ, 'public');
 
@@ -96,6 +98,29 @@ function filtroAgenda(fonte) {
   const de = relogio.hojeISO();
   const ate = PERIODOS[periodo] === null ? '' : somarDias(de, PERIODOS[periodo]);
   return { periodo, status, de, ate };
+}
+
+const ID_RESERVA = /^[A-Za-z0-9_-]{1,40}$/;
+const DATA_ISO = /^\d{4}-\d{2}-\d{2}$/;
+const HORA = /^([01]\d|2[0-3]):[0-5]\d$/;
+const DIAS_REAGENDAR = 30;
+const AVISO_VALIDADE_MS = 2 * 60 * 60 * 1000; // o dono tem 2 h para autorizar o aviso
+const MAX_AVISOS = 200;
+
+function idReserva(corpo, campo = 'id') {
+  const id = texto(corpo, campo, 40);
+  if (!ID_RESERVA.test(id)) throw new ErroEntrada('Agendamento inválido.');
+  return id;
+}
+
+/** Data de calendário real, de hoje (São Paulo) até DIAS_REAGENDAR dias à frente. */
+function dataReagendar(valor) {
+  if (typeof valor !== 'string' || !DATA_ISO.test(valor) || somarDias(valor, 0) !== valor) throw new ErroEntrada('Data inválida.');
+  const hoje = relogio.hojeISO();
+  if (valor < hoje || valor > somarDias(hoje, DIAS_REAGENDAR)) {
+    throw new ErroEntrada('Escolha uma data entre hoje e os próximos ' + DIAS_REAGENDAR + ' dias.');
+  }
+  return valor;
 }
 
 /**
@@ -204,6 +229,112 @@ function criarServidor({ cfg, conversa, whatsapp, planilha, estado, log, salvarN
 
   app.post('/api/agendamentos/atualizar', async (req, res) => {
     await responderAgenda(res, filtroAgenda(req.body || {}), true);
+  });
+
+  // ---------- Editar / cancelar pelo dono ----------
+  // Grava na planilha (com chave e trava lá dentro) mesmo com o WhatsApp desconectado.
+  // O aviso ao cliente é um passo separado: só sai em /avisar, com clique do dono, e
+  // falhar ao avisar nunca desfaz o que já foi gravado.
+  const avisos = new Map(); // id da reserva -> { tipo, telefone, texto, em, estado }
+
+  function guardarAviso(tipo, r) {
+    const agoraMs = Date.now();
+    for (const [k, v] of avisos) if (agoraMs - v.em > AVISO_VALIDADE_MS) avisos.delete(k);
+    while (avisos.size >= MAX_AVISOS) avisos.delete(avisos.keys().next().value);
+    const textoMsg = textoAviso(tipo, { apelido: r.reserva.apelido, barbearia: r.barbearia, data: r.reserva.data, hora: r.reserva.hora });
+    avisos.delete(r.reserva.id);
+    avisos.set(r.reserva.id, { tipo, telefone: r.reserva.telefone, texto: textoMsg, em: agoraMs, estado: 'pendente' });
+    const conectado = whatsapp.resumo().status === 'conectado';
+    return { tipo, texto: textoMsg, whatsappConectado: conectado, motivo: conectado ? '' : 'O WhatsApp do bot está desconectado.' };
+  }
+
+  function falhaEscrita(res, r) {
+    if (r.semChave) return res.status(502).json({ ok: false, erro: 'CHAVE_BOT vazia no .env: alterar a agenda precisa da chave do bot.' });
+    if (r.conexao) return res.status(502).json({ ok: false, erro: r.erro });
+    return res.status(409).json({ ok: false, erro: r.erro || 'Não consegui alterar o agendamento.' });
+  }
+
+  app.post('/api/agendamentos/cancelar', async (req, res) => {
+    const id = idReserva(req.body || {});
+    const r = await planilha.cancelarDono(id);
+    if (!r.ok) {
+      registrar('[painel] cancelar agendamento', id, 'não concluído');
+      return falhaEscrita(res, r);
+    }
+    registrar('[painel] agendamento', id, 'cancelado pelo dono (cliente', redigirTelefone(r.reserva.telefone) + ')');
+    res.json({ ok: true, reserva: r.reserva, aviso: guardarAviso('cancelado', r) });
+  });
+
+  app.post('/api/agendamentos/reagendar', async (req, res) => {
+    const corpo = req.body || {};
+    const id = idReserva(corpo);
+    const data = dataReagendar(corpo.data);
+    const hora = texto(corpo, 'hora', 5);
+    if (!HORA.test(hora)) throw new ErroEntrada('Horário inválido.');
+    const r = await planilha.reagendarDono(id, data, hora);
+    if (!r.ok) {
+      registrar('[painel] reagendar agendamento', id, 'não concluído');
+      return falhaEscrita(res, r);
+    }
+    registrar('[painel] agendamento', id, 'reagendado pelo dono para', r.reserva.data, r.reserva.hora,
+      '(cliente', redigirTelefone(r.reserva.telefone) + ')');
+    res.json({ ok: true, reserva: r.reserva, aviso: guardarAviso('reagendado', r) });
+  });
+
+  // Sem data: dias (hoje + 30) em que o barbeiro tem vaga, pela agenda em cache da loja.
+  // Com data: horários livres daquele dia, direto da ação "livres" da planilha.
+  app.get('/api/agendamentos/livres', async (req, res) => {
+    const q = req.query || {};
+    const barbeiroId = typeof q.barbeiroId === 'string' && ID_RESERVA.test(q.barbeiroId) ? q.barbeiroId : '';
+    if (!barbeiroId) throw new ErroEntrada('Barbeiro inválido.');
+    if (q.data === undefined) {
+      const loja = await planilha.loja();
+      if (!loja.ok) return res.status(502).json({ ok: false, erro: 'Não consegui ler a agenda da planilha agora.' });
+      const b = loja.barbeiros.find((x) => x.id === barbeiroId);
+      if (!b) return res.json({ ok: true, dias: [] });
+      const ocupados = Agenda.reservasDe(loja.ocupados, barbeiroId);
+      const hoje = relogio.hojeISO();
+      const agora = relogio.agora();
+      const dias = [];
+      for (let i = 0; i <= DIAS_REAGENDAR; i++) {
+        const iso = somarDias(hoje, i);
+        if (Agenda.horariosLivres(b.config, ocupados, iso, agora).length) dias.push(iso);
+      }
+      return res.json({ ok: true, dias });
+    }
+    const data = dataReagendar(q.data);
+    const r = await planilha.livres(data, barbeiroId);
+    if (!r.ok) return res.status(502).json({ ok: false, erro: 'Não consegui ler os horários livres agora.' });
+    res.json({ ok: true, data, horarios: r.horarios });
+  });
+
+  // Uma mensagem por clique: só depois de cancelar/reagendar por aqui, com o texto da prévia.
+  app.post('/api/agendamentos/avisar', async (req, res) => {
+    const corpo = req.body || {};
+    const id = idReserva(corpo);
+    const tipo = texto(corpo, 'tipo', 20);
+    if (!TIPOS_AVISO.has(tipo)) throw new ErroEntrada('Tipo de aviso inválido.');
+    const a = avisos.get(id);
+    if (!a || a.tipo !== tipo || Date.now() - a.em > AVISO_VALIDADE_MS) {
+      return res.status(404).json({ ok: false, enviado: false, motivo: 'Não há alteração recente deste agendamento para avisar.' });
+    }
+    if (a.estado === 'enviado') return res.json({ ok: true, enviado: false, motivo: 'O cliente já foi avisado.' });
+    if (a.estado === 'enviando') return res.json({ ok: true, enviado: false, motivo: 'O aviso já está sendo enviado.' });
+    if (whatsapp.resumo().status !== 'conectado' || typeof whatsapp.enviarAviso !== 'function') {
+      return res.json({ ok: true, enviado: false, motivo: 'O WhatsApp do bot está desconectado. A alteração já está salva.' });
+    }
+    a.estado = 'enviando';
+    let r;
+    try {
+      r = await whatsapp.enviarAviso(a.telefone, a.texto);
+    } catch (e) {
+      r = { enviado: false, motivo: 'O WhatsApp não aceitou a mensagem agora.' };
+    }
+    a.estado = r && r.enviado ? 'enviado' : 'pendente';
+    const motivo = r && r.enviado ? '' : String((r && r.motivo) || 'Não consegui enviar.') + ' A alteração já está salva.';
+    registrar('[painel] aviso', tipo, 'do agendamento', id, r && r.enviado ? 'enviado' : 'não enviado',
+      '(cliente', redigirTelefone(a.telefone) + ')');
+    res.json({ ok: true, enviado: !!(r && r.enviado), motivo });
   });
 
   app.post('/api/simular', async (req, res) => {
