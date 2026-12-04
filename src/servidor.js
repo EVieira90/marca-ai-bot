@@ -21,6 +21,7 @@ const express = require('express');
 const config = require('./config');
 const { redigirTelefone } = require('./log');
 const { MAX_TEXTO } = require('./mensagem');
+const relogio = require('./relogio');
 
 const PUBLICO = path.join(config.RAIZ, 'public');
 
@@ -61,6 +62,29 @@ function telefoneTeste(corpo) {
   const d = config.limparNumero(texto(corpo, 'telefone', 30));
   if (d.length !== 10 && d.length !== 11) throw new ErroEntrada('Telefone de teste inválido. Use DDD + número.');
   return d;
+}
+
+const PERIODOS = { hoje: 0, '7dias': 6, todos: null };
+const STATUS_PAINEL = new Set(['confirmado', 'cancelado']);
+
+/** "2026-12-04" + n dias, sem passar por UTC/toISOString. */
+function somarDias(iso, n) {
+  const [a, m, d] = iso.split('-').map(Number);
+  const x = new Date(a, m - 1, d + n, 12);
+  return x.getFullYear() + '-' + String(x.getMonth() + 1).padStart(2, '0') + '-' + String(x.getDate()).padStart(2, '0');
+}
+
+/** periodo/status do painel → filtros da planilha. Sempre a partir de hoje (São Paulo). */
+function filtroAgenda(fonte) {
+  const periodo = fonte.periodo === undefined ? 'hoje' : fonte.periodo;
+  const status = fonte.status === undefined ? 'confirmado' : fonte.status;
+  if (typeof periodo !== 'string' || !Object.prototype.hasOwnProperty.call(PERIODOS, periodo)) {
+    throw new ErroEntrada('Período inválido. Use hoje, 7dias ou todos.');
+  }
+  if (typeof status !== 'string' || !STATUS_PAINEL.has(status)) throw new ErroEntrada('Status inválido. Use confirmado ou cancelado.');
+  const de = relogio.hojeISO();
+  const ate = PERIODOS[periodo] === null ? '' : somarDias(de, PERIODOS[periodo]);
+  return { periodo, status, de, ate };
 }
 
 /**
@@ -147,6 +171,25 @@ function criarServidor({ cfg, conversa, whatsapp, planilha, estado, log, salvarN
     });
   });
 
+  // Agenda do dono. Não depende do WhatsApp; a planilha guarda 60 s por filtro.
+  async function responderAgenda(res, filtro, forcar) {
+    const r = await planilha.agendamentos({ de: filtro.de, ate: filtro.ate, status: filtro.status }, { forcar });
+    if (!r.ok) {
+      const erro = r.semChave ? 'CHAVE_BOT vazia no .env: a agenda precisa da chave do bot.' : 'Não consegui ler a agenda da planilha agora.';
+      return res.status(502).json({ ok: false, erro });
+    }
+    res.json({ ok: true, periodo: filtro.periodo, status: filtro.status, de: filtro.de, ate: filtro.ate,
+      hoje: filtro.de, atualizadoEm: r.em, agendamentos: r.agendamentos });
+  }
+
+  app.get('/api/agendamentos', async (req, res) => {
+    await responderAgenda(res, filtroAgenda(req.query || {}), false);
+  });
+
+  app.post('/api/agendamentos/atualizar', async (req, res) => {
+    await responderAgenda(res, filtroAgenda(req.body || {}), true);
+  });
+
   app.post('/api/simular', async (req, res) => {
     const corpo = req.body || {};
     const msg = texto(corpo, 'texto', MAX_TEXTO).trim();
@@ -214,4 +257,4 @@ function criarServidor({ cfg, conversa, whatsapp, planilha, estado, log, salvarN
   return app;
 }
 
-module.exports = { criarServidor, segredoIgual };
+module.exports = { criarServidor, segredoIgual, filtroAgenda, somarDias };
