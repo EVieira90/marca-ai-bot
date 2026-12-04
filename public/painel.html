@@ -168,6 +168,17 @@
   </div>
   <p class="rodape">Deixe o processo rodando (npm start) e o bot atende 24h, com ou sem o painel aberto.</p>
 </div>
+
+<!-- Editar / cancelar um agendamento. Conteúdo montado pelo painel.js só com textContent. -->
+<dialog class="popup" id="popup" aria-labelledby="popTitulo">
+  <div class="popup-caixa">
+    <div class="pop-topo">
+      <h2 id="popTitulo">Agendamento</h2>
+      <button type="button" class="mini" id="popFechar" aria-label="Fechar">✕</button>
+    </div>
+    <div id="popCorpo"></div>
+  </div>
+</dialog>
 <script src="painel.js"></script>
 </body>
 </html>
