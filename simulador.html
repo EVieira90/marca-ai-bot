@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Simulador do bot</title>
+<meta name="robots" content="noindex">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="estilo.css">
+<style>
+  /* Cores próprias do chat (lembram o WhatsApp sem copiar a marca) */
+  :root { --chat-bg:#efeae2; --eu:#d9fdd3; --ele:#ffffff; --chat-ink:#111b21; --hora:#667781; }
+  @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --chat-bg:#0b141a; --eu:#005c4b; --ele:#202c33; --chat-ink:#e9edef; --hora:#8696a0; } }
+  .config-sim { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+  .config-sim .tudo { grid-column:1 / -1; }
+  .config-sim label { margin:0 0 4px; }
+  .celular { border:1px solid var(--line); border-radius:22px; overflow:hidden; box-shadow:var(--shadow); background:var(--chat-bg); }
+  .cab { display:flex; align-items:center; gap:10px; padding:12px 14px; background:var(--sel-bg); color:var(--sel-ink); }
+  .cab .av { width:36px; height:36px; border-radius:50%; background:var(--accent); display:grid; place-items:center; color:#16171a; }
+  .cab .av svg { width:18px; height:18px; }
+  .cab strong { display:block; font-size:.95rem; } .cab small { opacity:.75; font-size:.75rem; }
+  .conversa { height:min(60vh, 520px); overflow-y:auto; padding:14px 10px; display:flex; flex-direction:column; gap:6px; }
+  .msg { max-width:82%; padding:7px 10px 18px; border-radius:10px; font-size:.92rem; line-height:1.4; color:var(--chat-ink);
+         white-space:pre-wrap; position:relative; box-shadow:0 1px 1px rgba(0,0,0,.08); word-wrap:break-word; }
+  .msg time { position:absolute; right:8px; bottom:3px; font-size:.65rem; color:var(--hora); }
+  .msg.ele { background:var(--ele); align-self:flex-start; border-top-left-radius:2px; }
+  .msg.eu { background:var(--eu); align-self:flex-end; border-top-right-radius:2px; }
+  .digitando { align-self:flex-start; font-size:.8rem; color:var(--hora); padding:4px 8px; }
+  .enviar { display:flex; gap:8px; padding:8px; background:var(--surface); border-top:1px solid var(--line); }
+  .enviar input { flex:1; min-height:44px; border-radius:22px; padding:8px 16px; }
+  .enviar button { width:44px; height:44px; border-radius:50%; border:0; background:var(--sel-bg); color:var(--sel-ink); display:grid; place-items:center; flex:none; }
+  .enviar button svg { width:20px; height:20px; }
+  .atalhos { display:flex; gap:6px; flex-wrap:wrap; margin-top:10px; }
+  .atalhos button { border:1px solid var(--line); background:var(--surface); border-radius:999px; padding:6px 12px; font-size:.8rem; }
+</style>
+</head>
+<body>
+<main>
+  <header class="topo">
+    <div class="logo" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.4 8.4 0 0 1-12.3 7.4L3 21l2.1-5.6A8.4 8.4 0 1 1 21 11.5z"/></svg>
+    </div>
+    <div>
+      <h1>Simulador do bot</h1>
+      <p>Converse como se fosse um cliente no WhatsApp</p>
+    </div>
+  </header>
+
+  <form class="card config-sim" id="formSim">
+    <div><label for="slug">Barbearia (slug)</label><input id="slug" type="text" placeholder="barbearia-do-ze" required></div>
+    <div><label for="tel">Telefone do cliente</label><input id="tel" type="tel" inputmode="tel" maxlength="15" placeholder="(11) 91234-5678" required></div>
+    <div class="tudo"><label for="chave">Chave do bot (aba Config, linha chaveBot)</label><input id="chave" type="password" autocomplete="off" placeholder="Necessária para remarcar e cancelar"></div>
+  </form>
+
+  <div class="celular">
+    <div class="cab">
+      <div class="av" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M20 4 8.12 15.88M14.47 14.48 20 20M8.12 8.12 12 12"/></svg></div>
+      <div><strong id="nomeChat">Barbearia</strong><small>bot de agendamento</small></div>
+    </div>
+    <div class="conversa" id="conversa" aria-live="polite"></div>
+    <form class="enviar" id="formMsg">
+      <input id="texto" type="text" autocomplete="off" placeholder="Mensagem" aria-label="Mensagem">
+      <button type="submit" aria-label="Enviar"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M3 20.5 21 12 3 3.5 3 10l12 2-12 2z"/></svg></button>
+    </form>
+  </div>
+  <div class="atalhos">
+    <button type="button" data-t="oi">oi</button>
+    <button type="button" data-t="0">0 (voltar)</button>
+    <button type="button" data-t="cancelar">cancelar</button>
+    <button type="button" id="limpar">Nova conversa</button>
+  </div>
+  <p class="dica">As reservas feitas aqui vão para a planilha de verdade, marcadas com origem "whatsapp".</p>
+</main>
+
+<script src="config.js"></script>
+<script src="agenda.js"></script>
+<script src="api.js"></script>
+<script src="bot.js"></script>
+<script>
+var $ = function (id) { return document.getElementById(id); };
+var estado = {};
+var ocupadoChat = false;
+
+// Lembra a barbearia e o telefone usados no último teste.
+try {
+  var salvo = JSON.parse(localStorage.getItem('marcaai.simulador')) || {};
+  $('slug').value = salvo.slug || new URLSearchParams(location.search).get('b') || '';
+  $('tel').value = Agenda.formatarTelefone(salvo.tel || '');
+  $('chave').value = salvo.chave || '';
+} catch (e) {}
+function lembrar() { try { localStorage.setItem('marcaai.simulador', JSON.stringify({ slug: $('slug').value, tel: $('tel').value, chave: $('chave').value })); } catch (e) {} }
+$('tel').addEventListener('input', function () { this.value = Agenda.formatarTelefone(this.value); lembrar(); });
+$('slug').addEventListener('input', function () { estado = {}; lembrar(); });
+$('chave').addEventListener('input', lembrar);
+
+function hora() { var d = new Date(); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); }
+
+// *negrito* como no WhatsApp; o resto vai como texto puro.
+function balao(texto, quem) {
+  var div = document.createElement('div'); div.className = 'msg ' + quem;
+  String(texto).split(/(\*[^*\n]+\*)/).forEach(function (parte) {
+    if (/^\*[^*]+\*$/.test(parte)) { var b = document.createElement('strong'); b.textContent = parte.slice(1, -1); div.appendChild(b); }
+    else div.appendChild(document.createTextNode(parte));
+  });
+  var t = document.createElement('time'); t.textContent = hora(); div.appendChild(t);
+  $('conversa').appendChild(div);
+  $('conversa').scrollTop = $('conversa').scrollHeight;
+}
+
+function digitando(sim) {
+  var d = $('digitando');
+  if (sim && !d) { d = document.createElement('div'); d.id = 'digitando'; d.className = 'digitando'; d.textContent = 'digitando…'; $('conversa').appendChild(d); }
+  if (!sim && d) d.remove();
+  $('conversa').scrollTop = $('conversa').scrollHeight;
+}
+
+function enviar(texto) {
+  texto = String(texto || '').trim();
+  if (!texto || ocupadoChat) return;
+  var slug = $('slug').value.trim().toLowerCase(), tel = Agenda.limparTelefone($('tel').value);
+  if (!slug || tel.length < 10) { $('formSim').reportValidity(); return; }
+  balao(texto, 'eu'); $('texto').value = '';
+  ocupadoChat = true; digitando(true);
+
+  // Busca a agenda e os horários do cliente a cada mensagem, como o bot de verdade fará.
+  var chave = $('chave').value.trim();
+  Promise.all([
+    Api.chamar({ acao: 'barbearia', b: slug }),
+    chave ? Api.chamar({ acao: 'minhasReservas', b: slug, telefone: tel, chave: chave }) : Promise.resolve({ ok: true, reservas: [] })
+  ]).then(function (res) {
+    var loja = res[0], minhas = res[1];
+    if (!loja.ok) return { mensagens: [loja.conexao ? 'Tive um problema para falar com a agenda. Tente de novo.' : loja.erro] };
+    if (!minhas.ok) return { mensagens: ['(Simulador) ' + minhas.erro + ' Confira a chave do bot.'] };
+    $('nomeChat').textContent = loja.barbearia.nome;
+    var ctx = { telefone: tel, minhas: minhas.reservas };
+    var r = Bot.responder(texto, estado, loja, ctx);
+    estado = r.estado;
+    if (!r.acao) return r;
+    var pedido = Object.assign({ b: slug, chave: chave }, r.acao, { acao: r.acao.tipo });
+    delete pedido.tipo;
+    return Api.chamar(pedido).then(function (resp) {
+      var fim = Bot.resultado(resp, r.acao, estado, loja, ctx);
+      estado = fim.estado;
+      return fim;
+    });
+  }).then(function (r) {
+    digitando(false); ocupadoChat = false;
+    r.mensagens.forEach(function (m, i) { setTimeout(function () { balao(m, 'ele'); }, i * 350); });
+  }).catch(function (e) {
+    digitando(false); ocupadoChat = false;
+    balao('Erro no simulador: ' + e.message, 'ele');
+  });
+}
+
+$('formMsg').onsubmit = function (ev) { ev.preventDefault(); enviar($('texto').value); };
+$('formSim').onsubmit = function (ev) { ev.preventDefault(); };
+Array.prototype.forEach.call(document.querySelectorAll('[data-t]'), function (b) { b.onclick = function () { enviar(b.getAttribute('data-t')); }; });
+$('limpar').onclick = function () { estado = {}; $('conversa').innerHTML = ''; $('texto').focus(); };
+</script>
+</body>
+</html>
