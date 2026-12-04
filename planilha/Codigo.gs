@@ -7,7 +7,7 @@
  *    e ignorado: nenhuma função o lê, e nada quebra por causa dele.
  *
  * Segurança:
- *  - Ações do bot (minhasReservas, remarcar, cancelarCliente) só por POST, com a
+ *  - Ações do bot (contexto, minhasReservas, remarcar, cancelarCliente) só por POST, com a
  *    chaveBot no corpo JSON. GET com essas ações é recusado.
  *  - chaveBot comparada em tempo constante (hash SHA-256 + XOR byte a byte).
  *  - Texto livre (apelido, nome...) é gravado como texto: valores que começam com
@@ -63,7 +63,7 @@ var CONFIG_PADRAO = [
 ];
 
 // Ações que exigem a chave do bot. Só aceitas por POST.
-var ACOES_DO_BOT = { minhasReservas: true, remarcar: true, cancelarCliente: true };
+var ACOES_DO_BOT = { contexto: true, minhasReservas: true, remarcar: true, cancelarCliente: true };
 
 // Mensagens que podem ser devolvidas como estão (o resto vira erro genérico).
 function ErroPublico(mensagem) { this.message = mensagem; this.publico = true; }
@@ -177,18 +177,8 @@ function executar(p) {
   try {
     switch (p.acao) {
       // ----- Público (bot, página do cliente) -----
-      case 'barbearia': {
-        var loja = barbearia();
-        var equipe = barbeirosDe(loja.id);
-        var ids = equipe.map(function (x) { return x.id; });
-        return {
-          ok: true,
-          barbearia: { nome: loja.nome, mensagem: loja.mensagem, endereco: loja.endereco, whatsapp: loja.whatsapp },
-          barbeiros: equipe.map(function (x) { return { id: x.id, nome: x.nome, config: x.config }; }),
-          ocupados: reservasAtivas().filter(function (r) { return ids.indexOf(r.barbeiroId) !== -1; })
-                                    .map(function (r) { return { barbeiroId: r.barbeiroId, data: r.data, hora: r.hora }; })
-        };
-      }
+      case 'barbearia':
+        return dadosDaLoja();
       case 'livres': { // acao=livres&data=2026-12-04[&barbeiro=br01]
         exigirData(p.data);
         var equipe2 = barbeirosDe(barbearia().id).filter(function (x) { return !p.barbeiro || x.id === p.barbeiro; });
@@ -200,9 +190,13 @@ function executar(p) {
       // ----- Bot (precisa da chaveBot da aba Config, só via POST) -----
       case 'minhasReservas':
         exigirChaveBot(p);
-        return { ok: true, reservas: reservasDoCliente(p).map(function (r) {
-          return { id: r.id, data: r.data, hora: r.hora, barbeiroId: r.barbeiroId, barbeiro: r.barbeiro, apelido: r.apelido };
-        }) };
+        return { ok: true, reservas: reservasPublicas(p) };
+      case 'contexto': { // barbearia + minhasReservas numa execução só (uma ida ao Google por mensagem)
+        exigirChaveBot(p);
+        var ctx = dadosDaLoja();
+        ctx.reservas = reservasPublicas(p);
+        return ctx;
+      }
       case 'cancelarCliente':
         exigirChaveBot(p);
         return comTrava(function () {
@@ -268,6 +262,27 @@ function executar(p) {
     console.error('executar(' + p.acao + '): ' + (err && err.message));
     return { ok: false, erro: 'Erro interno na planilha.' };
   }
+}
+
+// Barbearia + equipe (com config) + horários ocupados: o que o bot precisa para montar a agenda.
+function dadosDaLoja() {
+  var loja = barbearia();
+  var equipe = barbeirosDe(loja.id);
+  var ids = equipe.map(function (x) { return x.id; });
+  return {
+    ok: true,
+    barbearia: { nome: loja.nome, mensagem: loja.mensagem, endereco: loja.endereco, whatsapp: loja.whatsapp },
+    barbeiros: equipe.map(function (x) { return { id: x.id, nome: x.nome, config: x.config }; }),
+    ocupados: reservasAtivas().filter(function (r) { return ids.indexOf(r.barbeiroId) !== -1; })
+                              .map(function (r) { return { barbeiroId: r.barbeiroId, data: r.data, hora: r.hora }; })
+  };
+}
+
+// Reservas futuras do telefone, só com os campos que o bot usa.
+function reservasPublicas(p) {
+  return reservasDoCliente(p).map(function (r) {
+    return { id: r.id, data: r.data, hora: r.hora, barbeiroId: r.barbeiroId, barbeiro: r.barbeiro, apelido: r.apelido };
+  });
 }
 
 // ignorarId: na remarcação, a reserva antiga não bloqueia o novo horário.
