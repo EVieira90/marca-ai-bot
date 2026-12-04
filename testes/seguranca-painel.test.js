@@ -197,6 +197,70 @@ describe('painel local (padrão)', () => {
     assert.equal(r.json.chaveBot, true);
   });
 
+  test('limpar pausa: valida telefone e minutos', async () => {
+    const r = (corpo) => postJson(ctx.porta, '/api/conversas/pausa', corpo);
+    for (const corpo of [
+      {},
+      { telefone: '11988887777' },
+      { telefone: '11988887777', minutos: -1 },
+      { telefone: '11988887777', minutos: 1441 },
+      { telefone: '11988887777', minutos: 1.5 },
+      { telefone: '11988887777', minutos: '0' },
+      { telefone: '123', minutos: 0 },
+      { telefone: 11988887777, minutos: 0 },
+      { telefone: { $ne: 1 }, minutos: 0 },
+      { telefone: 'x'.repeat(31), minutos: 0 },
+      { id: 'nao-e-hex', minutos: 0 },
+      { id: 'a'.repeat(24), minutos: 0 },
+    ]) {
+      const res = await r(corpo);
+      assert.equal(res.status, 400, JSON.stringify(corpo));
+      assert.equal(res.json.ok, false);
+      assert.doesNotMatch(res.texto, /at |\.js:/);
+    }
+  });
+
+  test('limpar pausa: só JSON, da própria origem e do Host certo', async () => {
+    const corpo = JSON.stringify({ telefone: '11988887777', minutos: 0 });
+    const outraOrigem = await postJson(ctx.porta, '/api/conversas/pausa', corpo, { Origin: 'http://evil.example' });
+    assert.equal(outraOrigem.status, 403);
+    const textoPuro = await pedir(ctx.porta, { metodo: 'POST', caminho: '/api/conversas/pausa', corpo, cabecalhos: { 'Content-Type': 'text/plain' } });
+    assert.equal(textoPuro.status, 415);
+    const host = await postJson(ctx.porta, '/api/conversas/pausa', corpo, { Host: 'evil.example:' + ctx.porta });
+    assert.equal(host.status, 421);
+  });
+
+  test('limpar pausa por telefone: o bot volta a responder; minutos > 0 pausa', async () => {
+    const est = ctx.d.estado;
+    est.pausar('11988887777', 45);
+    assert.equal(est.pausado('11988887777'), true);
+    const r = await postJson(ctx.porta, '/api/conversas/pausa', { telefone: '(11) 98888-7777', minutos: 0 });
+    assert.equal(r.status, 200);
+    assert.deepEqual(r.json, { ok: true, pausado: false, pausadoAte: 0 });
+    assert.equal(est.pausado('11988887777'), false);
+    assert.ok(ctx.logs.some((l) => /pausa removida/.test(l) && l.includes('***7777') && !l.includes('11988887777')));
+
+    const p = await postJson(ctx.porta, '/api/conversas/pausa', { telefone: '11988887777', minutos: 10 });
+    assert.equal(p.status, 200);
+    assert.equal(p.json.pausado, true);
+    assert.equal(est.pausado('11988887777'), true);
+    est.retomar('11988887777');
+  });
+
+  test('limpar pausa pelo id opaco do status (o painel não recebe o telefone completo)', async () => {
+    const est = ctx.d.estado;
+    est.pausar('11988887777', 45);
+    const s = await pedir(ctx.porta, { caminho: '/api/status' });
+    const c = s.json.conversas.find((x) => x.telefone === '***7777');
+    assert.equal(c.pausado, true);
+    assert.ok(c.pausadoAte > Date.now());
+    assert.match(c.id, /^[0-9a-f]{24}$/);
+    assert.ok(!s.texto.includes('11988887777'));
+    const r = await postJson(ctx.porta, '/api/conversas/pausa', { id: c.id, minutos: 0 });
+    assert.equal(r.status, 200);
+    assert.equal(est.pausado('11988887777'), false);
+  });
+
   test('log do erro interno não contém a chave quando o log redige segredos', () => {
     const { criarLog } = require('../src/log');
     const saida = [];

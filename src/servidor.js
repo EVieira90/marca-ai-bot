@@ -64,6 +64,17 @@ function telefoneTeste(corpo) {
   return d;
 }
 
+const MAX_PAUSA_MINUTOS = 1440;
+
+/** minutos inteiros de 0 (limpa a pausa) a 1440 (24 h). */
+function minutosPausa(corpo) {
+  const v = corpo.minutos;
+  if (typeof v !== 'number' || !Number.isInteger(v) || v < 0 || v > MAX_PAUSA_MINUTOS) {
+    throw new ErroEntrada('Minutos inválidos. Use um número inteiro de 0 a ' + MAX_PAUSA_MINUTOS + '.');
+  }
+  return v;
+}
+
 const PERIODOS = { hoje: 0, '7dias': 6, todos: null };
 const STATUS_PAINEL = new Set(['confirmado', 'cancelado']);
 
@@ -93,6 +104,11 @@ function filtroAgenda(fonte) {
  */
 function criarServidor({ cfg, conversa, whatsapp, planilha, estado, log, salvarNumero }) {
   const registrar = log || (() => {});
+
+  // Identificador opaco de cada conversa para o painel (o telefone completo não sai daqui).
+  // Chave aleatória por processo: o id não serve fora desta execução do bot.
+  const chaveIds = crypto.randomBytes(32);
+  const idConversa = (tel) => crypto.createHmac('sha256', chaveIds).update(String(tel)).digest('hex').slice(0, 24);
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', false);
@@ -166,7 +182,7 @@ function criarServidor({ cfg, conversa, whatsapp, planilha, estado, log, salvarN
       planilha: planilha.ultimoDiagnostico(),
       planilhaModo: planilha.modo,
       whatsapp: whatsapp.resumo(),
-      conversas: estado.resumo(redigirTelefone, 30),
+      conversas: estado.resumo(redigirTelefone, 30, idConversa),
       exposto: !local,
     });
   });
@@ -209,6 +225,29 @@ function criarServidor({ cfg, conversa, whatsapp, planilha, estado, log, salvarN
   app.post('/api/simular/reiniciar', (req, res) => {
     conversa.esquecerSimulacao(telefoneTeste(req.body || {}));
     res.json({ ok: true });
+  });
+
+  // Pausa de uma conversa: { telefone | id, minutos }. minutos 0 = o bot volta a responder.
+  // O painel manda o `id` opaco do /api/status; `telefone` serve para quem sabe o número.
+  app.post('/api/conversas/pausa', (req, res) => {
+    const corpo = req.body || {};
+    const minutos = minutosPausa(corpo);
+    let tel = '';
+    if (corpo.id !== undefined) {
+      const id = texto(corpo, 'id', 64);
+      if (!/^[0-9a-f]{24}$/.test(id)) throw new ErroEntrada('Conversa inválida.');
+      tel = estado.telefoneDoId(id, idConversa);
+      if (!tel) throw new ErroEntrada('Conversa não encontrada. Atualize a página.');
+    } else {
+      tel = config.limparNumero(texto(corpo, 'telefone', 30));
+      if (!/^\d{10,15}$/.test(tel)) throw new ErroEntrada('Telefone inválido. Use DDD + número.');
+    }
+    if (minutos === 0) {
+      if (estado.retomar(tel)) registrar('[painel] pausa removida para', redigirTelefone(tel), '- bot volta a responder');
+    } else if (estado.pausar(tel, minutos)) {
+      registrar('[painel] conversa', redigirTelefone(tel), 'pausada por', minutos, 'min');
+    }
+    res.json({ ok: true, pausado: estado.pausado(tel), pausadoAte: estado.ler(tel).pausadoAte || 0 });
   });
 
   app.post('/api/numero', async (req, res) => {
@@ -257,4 +296,4 @@ function criarServidor({ cfg, conversa, whatsapp, planilha, estado, log, salvarN
   return app;
 }
 
-module.exports = { criarServidor, segredoIgual, filtroAgenda, somarDias };
+module.exports = { criarServidor, segredoIgual, filtroAgenda, somarDias, MAX_PAUSA_MINUTOS };

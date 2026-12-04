@@ -58,7 +58,7 @@ cp .env.example .env     # no Windows: copy .env.example .env
 | `PAINEL_HOST` | Padrão `127.0.0.1`: só esta máquina abre o painel. |
 | `PAINEL_PORTA` | Padrão `3000`. |
 | `PAINEL_EXPOR_REDE` / `PAINEL_TOKEN` | Veja "Expor o painel na rede", abaixo. |
-| `PAUSA_HUMANA_MINUTOS` | Quando você responder um cliente pelo celular do bot, o bot fica quieto naquela conversa por esse tempo (0 desliga). |
+| `PAUSA_HUMANA_MINUTOS` | Quando você responder um cliente pelo celular do bot, o bot fica quieto naquela conversa por esse tempo (0 desliga). A conversa do número do bot com ele mesmo nunca pausa: é o jeito de testar sozinho. Para tirar a pausa antes do tempo, use **Retomar** em "Conversas recentes" no painel. |
 | `NOME_PAINEL` | Só visual. |
 
 Variáveis de ambiente do sistema têm prioridade sobre o `.env`.

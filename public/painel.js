@@ -133,7 +133,23 @@
       const a = document.createElement('span');
       a.textContent = c.telefone + (c.apelido ? ' · ' + c.apelido : '');
       const b = document.createElement('span');
-      b.textContent = c.pausado ? 'pausado (dono atendendo)' : c.etapa;
+      if (c.pausado) {
+        const ate = Number(c.pausadoAte) ? new Date(Number(c.pausadoAte)) : null;
+        const hhmm = ate ? ' até ' + String(ate.getHours()).padStart(2, '0') + ':' + String(ate.getMinutes()).padStart(2, '0') : '';
+        b.className = 'pausado';
+        b.textContent = 'pausado' + hhmm + ' (dono atendendo) ';
+        if (typeof c.id === 'string' && c.id) {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'mini';
+          btn.textContent = 'Retomar';
+          btn.title = 'O bot volta a responder esta conversa agora';
+          btn.onclick = () => acao(btn, '/api/conversas/pausa', { id: c.id, minutos: 0 });
+          b.appendChild(btn);
+        }
+      } else {
+        b.textContent = c.etapa;
+      }
       li.append(a, b);
       ul.appendChild(li);
     });

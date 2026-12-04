@@ -101,14 +101,41 @@ class Estado {
     this._tocar(telefone, { estado: seguro, pausadoAte: atual.pausadoAte || 0, atualizadoEm: Date.now() });
   }
 
+  /**
+   * Pausa (ou estende a pausa de) uma conversa.
+   * Devolve true só na transição "não pausado → pausado"; false se já estava pausada
+   * (assim quem chama registra a pausa uma vez, não a cada mensagem do dono).
+   */
   pausar(telefone, minutos) {
-    if (!minutos || minutos <= 0) return;
+    if (!minutos || minutos <= 0) return false;
+    const novo = !this.pausado(telefone);
     const atual = this.dados.get(telefone) || { estado: {} };
     this._tocar(telefone, {
       estado: atual.estado || {},
       pausadoAte: Date.now() + minutos * 60000,
       atualizadoEm: Date.now(),
     });
+    return novo;
+  }
+
+  /** Tira a pausa. Devolve true se a conversa estava pausada. */
+  retomar(telefone) {
+    const item = this.dados.get(telefone);
+    if (!item) return false;
+    const estava = this.pausado(telefone);
+    if (item.pausadoAte) {
+      item.pausadoAte = 0;
+      this._agendarGravacao();
+    }
+    return estava;
+  }
+
+  /** Telefone guardado cujo id opaco (ver resumo) é `id`. '' se não houver. */
+  telefoneDoId(id, idDe) {
+    for (const tel of this.dados.keys()) {
+      if (!tel.startsWith('sim:') && idDe(tel) === id) return tel;
+    }
+    return '';
   }
 
   pausado(telefone) {
@@ -125,8 +152,12 @@ class Estado {
     return this.dados.size;
   }
 
-  /** Resumo para o painel (mais recentes primeiro). Telefone vai redigido. */
-  resumo(redigir, limite = 30) {
+  /**
+   * Resumo para o painel (mais recentes primeiro). Telefone vai redigido.
+   * `idDe(tel)` (opcional) gera um identificador opaco para o painel agir sobre a
+   * conversa (ex.: retomar) sem receber o telefone completo.
+   */
+  resumo(redigir, limite = 30, idDe) {
     this._podar();
     const lista = [];
     for (const [tel, item] of this.dados) {
@@ -136,6 +167,8 @@ class Estado {
         etapa: (item.estado && item.estado.etapa) || '—',
         apelido: String((item.estado && item.estado.apelido) || '').slice(0, 30),
         pausado: this.pausado(tel),
+        pausadoAte: this.pausado(tel) ? item.pausadoAte : 0,
+        ...(idDe ? { id: idDe(tel) } : {}),
         atualizadoEm: item.atualizadoEm || 0,
       });
     }

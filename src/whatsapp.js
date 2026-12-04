@@ -15,7 +15,7 @@
 const fs = require('fs');
 const path = require('path');
 
-const { tipoDoChat, digitosDoJid, classificar } = require('./mensagem');
+const { tipoDoChat, digitosDoJid, classificar, textoCru, limparTexto, semDispositivo } = require('./mensagem');
 const { Limitador } = require('./limitador');
 const { redigirTelefone } = require('./log');
 const config = require('./config');
@@ -26,6 +26,9 @@ const AVISO_LIMITE = 'Recebi muitas mensagens seguidas. ⏳\nEspere um minutinho
 const MAX_RESPOSTAS = 5;
 const MAX_EM_ANDAMENTO = 50;
 const MAX_RECONEXOES = 10;
+const MAX_IDS_ENVIADOS = 500;
+const JANELA_ECO_MS = 10000; // eco sem o mesmo id: mesmo chat + mesmo texto dentro desta janela
+const MAX_ECOS = 200;
 
 /** Restringe a pasta da sessão ao dono do processo (POSIX). No Windows vale a ACL do perfil do usuário. */
 function protegerSessao(pasta) {
@@ -55,8 +58,9 @@ class WhatsApp {
     this.sessao = opcoes.pastaSessao;
     this.numeroDesejado = opcoes.numero || '';
     this.pausaMinutos = opcoes.pausaMinutos || 0;
-    this.aoReceber = opcoes.aoReceber; // async (texto, telefoneNacional) => { mensagens: [] }
-    this.aoPausar = opcoes.aoPausar || (() => {}); // (telefoneNacional, minutos)
+    this.aoReceber = opcoes.aoReceber; // async (texto, telefoneNacional, { proprio }) => { mensagens: [] }
+    // (telefoneNacional, minutos) => true se a conversa acabou de ser pausada, false se já estava.
+    this.aoPausar = opcoes.aoPausar || (() => {});
     this.log = opcoes.log || (() => {});
     this.limitador = opcoes.limitador || new Limitador();
     this.carregar = opcoes.carregarBaileys || carregarBaileys;
@@ -67,6 +71,8 @@ class WhatsApp {
     this.reconexoes = 0;
     this.emAndamento = 0;
     this.enviadas = new Set(); // ids que o BOT enviou (para não confundir com resposta humana)
+    this.ecos = []; // { jid, texto, em }: o que o bot enviou nos últimos segundos
+    this.agora = opcoes.agora || (() => Date.now());
     this.info = {
       status: 'parado', // parado | conectar | aguardando-qr | pareando | conectado | desconectado | erro
       numero: '',
@@ -243,6 +249,40 @@ class WhatsApp {
     }
   }
 
+  /** O chat é a conversa do número do bot com ele mesmo ("Você" / self-chat)? */
+  _proprio(key) {
+    const u = this.sock && this.sock.user;
+    if (!u) return false;
+    const meus = [u.id, u.lid].map(semDispositivo).filter(Boolean);
+    return [key.remoteJid, key.remoteJidAlt].some((j) => {
+      const alvo = semDispositivo(j);
+      return !!alvo && meus.includes(alvo);
+    });
+  }
+
+  /** Telefone (com DDI) do próprio bot, pelo JID da sessão. */
+  _meuTelefone() {
+    const u = this.sock && this.sock.user;
+    return digitosDoJid(semDispositivo(u && u.id)) || this.info.numero || '';
+  }
+
+  /** Mensagem fromMe que é só o eco de algo que o próprio bot enviou? */
+  _eco(key, m) {
+    if (key.id && this.enviadas.has(key.id)) return true;
+    const cru = textoCru(m);
+    if (cru === null) return false;
+    const texto = limparTexto(cru);
+    const chats = [key.remoteJid, key.remoteJidAlt].map(semDispositivo).filter(Boolean);
+    const limite = this.agora() - JANELA_ECO_MS;
+    return this.ecos.some((e) => e.em >= limite && e.texto === texto && chats.includes(e.jid));
+  }
+
+  _lembrarEco(jid, texto) {
+    const limite = this.agora() - JANELA_ECO_MS;
+    this.ecos = this.ecos.filter((e) => e.em >= limite).slice(-(MAX_ECOS - 1));
+    this.ecos.push({ jid: semDispositivo(jid), texto: limparTexto(texto), em: this.agora() });
+  }
+
   /**
    * Trata uma mensagem do Baileys. Devolve o que foi feito (útil nos testes):
    * 'ignorada' | 'pausa' | 'bloqueada' | 'midia' | 'longa' | 'respondida' | 'sem-numero'
@@ -255,17 +295,25 @@ class WhatsApp {
       return 'ignorada';
     }
     const jid = key.remoteJid;
+    // Conversa do número do bot com ele mesmo: é como o dono testa sozinho.
+    // Vira conversa de cliente comum (o bot responde) e nunca pausa.
+    const proprio = this._proprio(key);
 
-    // Mensagem enviada pelo celular do bot (não pelo bot) = dono assumiu a conversa.
     if (key.fromMe) {
-      if (this.enviadas.has(key.id)) return 'ignorada';
-      const tel = config.limparNumero(await this._telefone(key, tipo));
-      if (this.pausaMinutos > 0 && tel) {
-        this.aoPausar(tel, this.pausaMinutos);
-        this.log('[whatsapp] dono respondeu', redigirTelefone(tel), '- bot pausado por', this.pausaMinutos, 'min');
-        return 'pausa';
+      // Eco do que o próprio bot mandou: nem pausa, nem é respondido (evita o bot falar sozinho).
+      if (this._eco(key, m)) return 'ignorada';
+      if (!proprio) {
+        // Enviada pelo celular do bot para um cliente = dono assumiu a conversa.
+        const tel = config.limparNumero(await this._telefone(key, tipo));
+        if (this.pausaMinutos > 0 && tel) {
+          const novo = this.aoPausar(tel, this.pausaMinutos);
+          if (novo !== false) {
+            this.log('[whatsapp] dono respondeu', redigirTelefone(tel), '- bot pausado por', this.pausaMinutos, 'min');
+          }
+          return 'pausa';
+        }
+        return 'ignorada';
       }
-      return 'ignorada';
     }
 
     const c = classificar(m);
@@ -274,7 +322,7 @@ class WhatsApp {
       return 'ignorada';
     }
 
-    const completo = await this._telefone(key, tipo);
+    const completo = proprio ? this._meuTelefone() || (await this._telefone(key, tipo)) : await this._telefone(key, tipo);
     if (!completo) {
       this.log('[whatsapp] contato sem número visível (LID não resolvido), ignorado');
       this.info.ignoradas++;
@@ -302,7 +350,7 @@ class WhatsApp {
       return 'longa';
     }
 
-    const r = await this.aoReceber(c.texto, telefone);
+    const r = await this.aoReceber(c.texto, telefone, { proprio });
     const mensagens = ((r && r.mensagens) || []).slice(0, MAX_RESPOSTAS);
     for (let i = 0; i < mensagens.length; i++) {
       if (i > 0 && this.atrasoDigitando) await new Promise((ok) => setTimeout(ok, 250));
@@ -323,11 +371,13 @@ class WhatsApp {
         /* presença é cosmética */
       }
     }
+    // Lembra ANTES de enviar: o eco pode chegar antes de sendMessage devolver o id.
+    this._lembrarEco(jid, t);
     try {
       const enviada = await this.sock.sendMessage(jid, { text: t });
       if (enviada && enviada.key && enviada.key.id) {
         this.enviadas.add(enviada.key.id);
-        if (this.enviadas.size > 500) this.enviadas.delete(this.enviadas.values().next().value);
+        if (this.enviadas.size > MAX_IDS_ENVIADOS) this.enviadas.delete(this.enviadas.values().next().value);
       }
       this.info.enviadas++;
       return enviada;
