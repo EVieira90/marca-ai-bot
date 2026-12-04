@@ -12,7 +12,7 @@ const http = require('http');
 const crypto = require('crypto');
 const Agenda = require('../src/agenda');
 
-const ACOES_DO_BOT = new Set(['contexto', 'minhasReservas', 'agendamentos', 'remarcar', 'cancelarCliente']);
+const ACOES_DO_BOT = new Set(['contexto', 'minhasReservas', 'agendamentos', 'remarcar', 'cancelarCliente', 'cancelarDono', 'reagendarDono']);
 
 function chaveIgual(recebida, esperada) {
   const a = crypto.createHash('sha256').update(String(recebida || '')).digest();
@@ -68,6 +68,30 @@ function criarPlanilhaFalsa(opcoes = {}) {
           .sort((a, b) => (a.data + a.hora).localeCompare(b.data + b.hora))
           .map((r) => ({ id: r.id, data: r.data, hora: r.hora, barbeiroId: r.barbeiroId, barbeiro: nomes[r.barbeiroId], apelido: r.apelido })),
       };
+    }
+    if (p.acao === 'livres') {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(String(p.data))) return { ok: false, erro: 'Data inválida.' };
+      const equipe = dados.barbeiros.filter((b) => !p.barbeiro || b.id === p.barbeiro);
+      return { ok: true, data: p.data, livres: Agenda.livresPorBarbeiro(equipe, ativas(), p.data, opcoes.agora) };
+    }
+    if (p.acao === 'cancelarDono' || p.acao === 'reagendarDono') {
+      const nomes = Object.fromEntries(dados.barbeiros.map((b) => [b.id, b.nome]));
+      const r = dados.reservas.find((x) => x.id === p.id);
+      if (!r) return { ok: false, erro: 'Agendamento não encontrado.' };
+      if (r.status === 'cancelado') return { ok: false, erro: 'Esse agendamento já foi cancelado.' };
+      if (p.acao === 'cancelarDono') {
+        r.status = 'cancelado';
+        r.canceladoPor = 'dono';
+      } else {
+        const ocupados = ativas().filter((x) => x.id !== r.id);
+        if (Agenda.escolherBarbeiro(dados.barbeiros, ocupados, p.data, p.hora, r.barbeiroId, opcoes.agora) !== r.barbeiroId) {
+          return { ok: false, erro: 'Esse horário não está livre para o barbeiro.' };
+        }
+        r.data = p.data;
+        r.hora = p.hora;
+      }
+      return { ok: true, barbearia: dados.barbearia.nome, reserva: { id: r.id, data: r.data, hora: r.hora, apelido: r.apelido, telefone: r.telefone,
+        barbeiro: nomes[r.barbeiroId] || '', barbeiroId: r.barbeiroId, origem: r.origem || '', status: r.status === 'cancelado' ? 'cancelado' : 'confirmado', criadoEm: r.criadoEm || '' } };
     }
     if (p.acao === 'agendamentos') {
       const status = p.status || 'confirmado';

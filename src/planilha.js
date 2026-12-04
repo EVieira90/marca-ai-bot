@@ -32,13 +32,28 @@ const ERROS_PUBLICOS = new Set([
 ]);
 const ERRO_GENERICO = 'Não consegui concluir agora. Tente de novo em instantes.';
 
-const LEITURAS = new Set(['barbearia', 'minhasReservas', 'contexto', 'agendamentos']);
+const LEITURAS = new Set(['barbearia', 'minhasReservas', 'contexto', 'agendamentos', 'livres']);
 const ESCRITAS = {
   reservar: ['barbeiro', 'data', 'hora', 'apelido', 'telefone', 'origem'],
   remarcar: ['id', 'barbeiro', 'data', 'hora', 'apelido', 'telefone', 'origem'],
   cancelarCliente: ['id', 'telefone'],
 };
-const PRECISA_CHAVE = new Set(['contexto', 'minhasReservas', 'agendamentos', 'remarcar', 'cancelarCliente']);
+const PRECISA_CHAVE = new Set(['contexto', 'minhasReservas', 'agendamentos', 'remarcar', 'cancelarCliente', 'cancelarDono', 'reagendarDono']);
+
+/** Recusas do Codigo.gs às ações do dono que podem aparecer no painel como estão. */
+const ERROS_DONO = new Set([
+  'Agendamento não encontrado.',
+  'Esse agendamento já foi cancelado.',
+  'Esse horário não está livre para o barbeiro.',
+  'Esse já é o horário do agendamento.',
+  'Escolha uma data de hoje em diante.',
+  'O barbeiro deste agendamento não está ativo.',
+  'A agenda está ocupada. Tente de novo.',
+  'Agendamento inválido.',
+  'Data inválida.',
+  'Horário inválido.',
+]);
+const ID_RESERVA = /^[A-Za-z0-9_-]{1,40}$/;
 const STATUS_AGENDA = new Set(['confirmado', 'cancelado', 'todos']);
 const CACHE_AGENDA_MS = 60000;
 const MAX_AGENDAMENTOS = 500;
@@ -165,6 +180,7 @@ class Planilha {
     this._semContextoDesde = 0; // > 0: a planilha não tem a ação "contexto" (versão antiga)
     this._agenda = new Map(); // "de|ate|status" -> { em, dados }
     this._agendaEmVoo = new Map(); // mesma chave -> Promise (duas abas pedindo junto = uma chamada)
+    this._geracaoAgenda = 0; // muda a cada escrita do dono: leitura que começou antes não entra no cache
   }
 
   /** "contexto" (uma chamada) ou "compatibilidade" (planilha antiga: duas em paralelo). */
@@ -271,6 +287,7 @@ class Planilha {
     const params = { status };
     if (de) params.de = de;
     if (ate) params.ate = ate;
+    const geracao = this._geracaoAgenda;
     const promessa = this.chamar('agendamentos', params).then((res) => {
       if (!res.ok) {
         if (!res.conexao) this.log('[planilha] agendamentos recusado pela planilha (detalhe interno omitido)');
@@ -278,7 +295,7 @@ class Planilha {
       }
       const dados = { ok: true, agendamentos: validarAgendamentos(res.agendamentos), em: agoraMs };
       for (const [k, v] of this._agenda) if (agoraMs - v.em >= CACHE_AGENDA_MS) this._agenda.delete(k);
-      this._agenda.set(chave, { em: agoraMs, dados });
+      if (geracao === this._geracaoAgenda) this._agenda.set(chave, { em: agoraMs, dados });
       return dados;
     });
     this._agendaEmVoo.set(chave, promessa);
@@ -459,6 +476,65 @@ class Planilha {
     return { ok: false, erro: publico ? res.erro : ERRO_GENERICO };
   }
 
+  /**
+   * Escrita do dono (cancelarDono / reagendarDono). Uma tentativa só (chamar() já faz
+   * isso para o que não é leitura). Depois de escrever — e também quando não dá para
+   * saber se escreveu (timeout) — descarta o cache da agenda, da loja e das reservas
+   * dos clientes: a próxima leitura vem da planilha.
+   */
+  async _escritaDono(acao, params) {
+    if (!this.chave) return { ok: false, semChave: true, erro: 'CHAVE_BOT vazia no .env.' };
+    const res = await this.chamar(acao, params);
+    this._invalidarAgenda();
+    if (!res.ok) {
+      if (res.conexao) return { ok: false, conexao: true, erro: 'A planilha não respondeu. Atualize a agenda para conferir se a alteração foi gravada.' };
+      const publico = ERROS_DONO.has(res.erro);
+      if (!publico) this.log('[planilha]', acao, 'recusado pela planilha (detalhe interno omitido)');
+      return { ok: false, erro: publico ? res.erro : 'A planilha recusou o pedido.' };
+    }
+    const reserva = validarAgendamentos([res.reserva])[0];
+    if (!reserva) return { ok: false, erro: 'A planilha respondeu algo inesperado. Atualize a agenda.' };
+    return { ok: true, reserva, barbearia: String(res.barbearia || '').slice(0, 80) };
+  }
+
+  /** Agenda, loja (horários ocupados) e reservas dos clientes: tudo pode ter mudado. */
+  _invalidarAgenda() {
+    this._geracaoAgenda++;
+    this._agenda.clear();
+    this._agendaEmVoo.clear();
+    this._cache = null;
+    this._reservas.clear();
+  }
+
+  /** O dono cancela um agendamento pelo painel. */
+  async cancelarDono(id) {
+    if (!ID_RESERVA.test(String(id || ''))) return { ok: false, erro: 'Agendamento inválido.' };
+    return this._escritaDono('cancelarDono', { id });
+  }
+
+  /** O dono muda data/hora de um agendamento (mesmo id, barbeiro e cliente). */
+  async reagendarDono(id, data, hora) {
+    if (!ID_RESERVA.test(String(id || ''))) return { ok: false, erro: 'Agendamento inválido.' };
+    if (!ISO.test(String(data))) return { ok: false, erro: 'Data inválida.' };
+    if (!HHMM.test(String(hora))) return { ok: false, erro: 'Horário inválido.' };
+    return this._escritaDono('reagendarDono', { id, data, hora });
+  }
+
+  /**
+   * Horários livres de um barbeiro numa data (ação "livres" da planilha, sem cache:
+   * é a conferência final antes de o dono escolher). { ok, horarios: ['09:00', ...] }
+   */
+  async livres(data, barbeiroId) {
+    if (!ISO.test(String(data)) || !ID_RESERVA.test(String(barbeiroId || ''))) return { ok: false, erro: 'Filtro inválido.' };
+    const res = await this.chamar('livres', { data, barbeiro: barbeiroId });
+    if (!res.ok) return { ok: false, conexao: !!res.conexao, erro: 'Não consegui ler os horários livres.' };
+    const mapa = res.livres && typeof res.livres === 'object' ? res.livres : {};
+    const horarios = Object.keys(mapa)
+      .filter((h) => HHMM.test(h) && Array.isArray(mapa[h]) && mapa[h].map(String).includes(barbeiroId))
+      .sort();
+    return { ok: true, horarios };
+  }
+
   /** Diagnóstico para o painel. Guardado por 60 s: o painel não martela a planilha. */
   async testar(opcoes = {}) {
     const agoraMs = Date.now();
@@ -483,4 +559,4 @@ class Planilha {
   }
 }
 
-module.exports = { Planilha, ERROS_PUBLICOS, ERRO_GENERICO, validarLoja, validarAgendamentos, CACHE_AGENDA_MS };
+module.exports = { Planilha, ERROS_PUBLICOS, ERROS_DONO, ERRO_GENERICO, validarLoja, validarAgendamentos, CACHE_AGENDA_MS };

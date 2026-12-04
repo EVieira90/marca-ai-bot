@@ -90,3 +90,48 @@ h3 { font-size: .95rem; margin: 16px 0 6px; }
 .lista li.pausada { align-items: center; flex-wrap: wrap; }
 .card > h3:first-child { margin-top: 0; }
 @media (max-width: 760px) { .agenda .campos { grid-template-columns: minmax(0, 1fr); } }
+/* Editar / Cancelar: terceira coluna só nos agendados; dia/data e campos continuam no mesmo lugar. */
+.agenda .item.com-acoes { grid-template-columns: 6.5rem minmax(0, 1fr) auto; }
+.agenda .acoes { display: flex; gap: 6px; align-self: center; }
+.agenda .acoes button { padding: 3px 12px; font-size: .8rem; font-weight: 600; border-radius: 8px; }
+.agenda .acoes .editar { color: var(--gold); border-color: #6b5426; background: #1f1a10; }
+.agenda .acoes .editar:hover { border-color: var(--gold); background: #2a2416; }
+.agenda .acoes .perigo { color: #f08a83; border-color: #7a2f2a; background: #241414; }
+.agenda .acoes .perigo:hover { border-color: var(--err); background: #301818; }
+@media (max-width: 560px) {
+  .agenda .item.com-acoes { grid-template-columns: 6.5rem minmax(0, 1fr); }
+  .agenda .acoes { grid-column: 2; justify-content: flex-end; margin-top: 6px; }
+}
+/* Popup: o <dialog> não tem padding, então clique nele mesmo = clique no fundo. */
+dialog.popup { padding: 0; border: 1px solid var(--line); border-radius: 14px; background: var(--card); color: var(--ink);
+  width: min(460px, calc(100vw - 32px)); max-height: calc(100vh - 32px); }
+dialog.popup::backdrop { background: rgba(0, 0, 0, .6); }
+.popup-caixa { padding: 18px; }
+.pop-topo { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.pop-topo h2 { margin: 0; }
+/* Linha de borda a borda entre os blocos: dados / mensagem / botões. */
+.pop-sep { border: 0; border-top: 1px solid var(--line); margin: 14px -18px; }
+.pop-linha { margin: 12px 0 0; font-weight: 600; overflow-wrap: anywhere; }
+.pop-sub { margin: 2px 0 0; color: var(--muted); font-size: .85rem; }
+.pop-rotulo { display: block; color: var(--muted); font-size: .8rem; margin: 0 0 6px; }
+.popup select { font: inherit; color: var(--ink); background: #1c1c23; border: 1px solid var(--line); border-radius: 10px;
+  padding: 8px 12px; width: 100%; margin-bottom: 12px; }
+.horarios { display: flex; flex-wrap: wrap; gap: 6px; }
+.horarios button { padding: 4px 10px; font: 600 .9rem/1.4 ui-monospace, monospace; }
+.horarios button[aria-pressed="true"] { border-color: var(--gold); background: #2a2416; color: var(--gold); }
+.previa { margin: 0; padding: 10px 12px; background: var(--chat); border-left: 3px solid var(--eu); border-radius: 8px;
+  white-space: pre-wrap; overflow-wrap: anywhere; font-size: .9rem; line-height: 1.5; }
+.previa.vazia { color: var(--muted); border-left-color: var(--line); font-style: italic; }
+.pop-msg { margin: 0 0 10px; font-size: .85rem; color: var(--muted); }
+.pop-msg:empty { display: none; }
+.pop-msg.falha { color: var(--err); }
+.pop-msg.certo { color: var(--ok); }
+.pop-nota { margin: 0 0 10px; font-size: .85rem; color: var(--warn); }
+.pop-acoes { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; }
+.pop-acoes .discreto { margin-right: auto; background: none; border-color: transparent; color: var(--muted); padding-left: 4px; padding-right: 4px; }
+.pop-acoes .discreto:hover { color: var(--ink); border-color: transparent; text-decoration: underline; }
+button.primario { border-color: var(--gold); color: var(--gold); }
+button.primario.cheio { background: var(--gold); color: #17130a; font-weight: 600; }
+button.perigo { border-color: var(--err); color: #f08a83; }
+button.perigo.cheio { background: #b93a33; border-color: #b93a33; color: #fff; font-weight: 600; }
+button.cheio:disabled { background: #2a2a33; border-color: var(--line); color: var(--muted); opacity: 1; }

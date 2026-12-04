@@ -121,6 +121,7 @@
     else tag($('plModo'), 'ok', '1 chamada (contexto)');
 
     renderPausadas(s.conversas || []);
+    atualizarBotaoAviso();
   }
 
   /** "14:30" se for hoje; "05/12 14:30" se for outro dia. */
@@ -191,6 +192,7 @@
   const DIAS = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'];
   const ORIGENS = { whatsapp: 'WhatsApp', painel: 'Painel', site: 'Site' };
   let pedidoAgenda = 0;
+  let hojeAgenda = '';
 
   function somarDias(iso, n) {
     const [a, m, d] = iso.split('-').map(Number);
@@ -233,7 +235,8 @@
    */
   function itemAgenda(a, hoje) {
     const cancelado = a.status === 'cancelado';
-    const li = el('li', 'item' + (cancelado ? ' cancelado' : ''));
+    const editavel = !cancelado && typeof a.id === 'string' && a.id !== '';
+    const li = el('li', 'item' + (cancelado ? ' cancelado' : '') + (editavel ? ' com-acoes' : ''));
     const data = String(a.data || '');
     const quando = el('div', 'quando');
     quando.append(el('span', 'dia', nomeDia(data, hoje)), el('span', 'data', dataCurta(data)));
@@ -249,6 +252,20 @@
     campo(campos, 'Telefone', fmtNum(a.telefone));
     corpo.append(titulo, campos);
     li.append(quando, corpo);
+    if (editavel) {
+      // Botões discretos à direita: nada muda na planilha nem sai pelo WhatsApp sem o popup.
+      const acoes = el('div', 'acoes');
+      const editar = el('button', 'editar', 'Editar');
+      editar.type = 'button';
+      editar.setAttribute('aria-label', 'Editar o horário de ' + (a.apelido || 'cliente sem apelido') + ' (' + a.hora + ')');
+      editar.onclick = () => abrirEditar(a, editar);
+      const cancelar = el('button', 'perigo', 'Cancelar');
+      cancelar.type = 'button';
+      cancelar.setAttribute('aria-label', 'Cancelar o horário de ' + (a.apelido || 'cliente sem apelido') + ' (' + a.hora + ')');
+      cancelar.onclick = () => abrirCancelar(a, cancelar);
+      acoes.append(editar, cancelar);
+      li.appendChild(acoes);
+    }
     return li;
   }
 
@@ -288,6 +305,7 @@
       $('agErro').hidden = !erro;
       $('agErro').textContent = erro;
       if (ag.ok) {
+        hojeAgenda = ag.hoje || hojeAgenda;
         const lista = ag.agendamentos || [];
         renderAgendados(lista, ag.hoje);
         const d = new Date(ag.atualizadoEm || Date.now());
@@ -320,6 +338,339 @@
   ligarSecao($('tgCancelados'));
 
   $('btnAgAtualizar').onclick = () => carregarAgenda(true);
+
+  // --- popup: editar / cancelar um agendamento ---
+  // Tudo montado com el()/textContent. Esc e clique fora fecham; Tab fica preso no popup.
+  // A decisão de avisar é tomada na própria janela: "... e avisar" ou "... sem avisar".
+  // A mensagem só sai no clique em "... e avisar", só com o WhatsApp conectado, e só se o
+  // texto do servidor for igual à prévia mostrada (senão mostra o texto e pede outro clique).
+  const popup = $('popup');
+  let popSessao = 0; // resposta que chega depois de fechar/reabrir o popup é ignorada
+  let popOrigem = null;
+  let recarregarAoFechar = false;
+  let botaoAviso = null; // { botao, nota, pronto } da janela aberta
+  const SEM_WHATSAPP = 'WhatsApp desconectado: não dá para avisar agora.';
+
+  // <aviso> Mesmo texto de src/avisos.js (o teste compara os dois).
+  const DIAS_AVISO = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'];
+  const INVISIVEIS = /[\u0000-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g;
+  function limparAviso(v, max) {
+    return String(v || '').replace(INVISIVEIS, '').replace(/[*_~`]/g, '').trim().slice(0, max);
+  }
+  function quandoAviso(data, horaTxt) {
+    const [a, m, d] = String(data).split('-').map(Number);
+    return DIAS_AVISO[new Date(a, m - 1, d, 12).getDay()] + ', ' + String(d).padStart(2, '0') + '/' +
+      String(m).padStart(2, '0') + ' às ' + horaTxt;
+  }
+  function textoAvisoPainel(tipo, dados) {
+    const nome = limparAviso(dados.apelido, 30);
+    const ola = nome ? 'Olá, ' + nome + '!' : 'Olá!';
+    if (tipo === 'reagendado') {
+      return ola + ' Seu horário na ' + (limparAviso(dados.barbearia, 80) || 'barbearia') + ' passou para *' +
+        quandoAviso(dados.data, dados.hora) + '*. Se não puder, é só responder aqui.';
+    }
+    return ola + ' Seu horário de *' + quandoAviso(dados.data, dados.hora) + '* foi cancelado. Quando quiser marcar de novo, é só mandar *oi*.';
+  }
+  // </aviso>
+
+  const nomeLoja = () => (ultimo && ultimo.planilha && ultimo.planilha.nome) || '';
+  const whatsappConectado = () => !!(ultimo && ultimo.whatsapp && ultimo.whatsapp.status === 'conectado');
+
+  /** "sexta, 11/12 às 10:00" (ou "amanhã, 05/12 às 10:00"). */
+  function quandoTexto(data, horaTxt) {
+    return nomeDia(String(data), hojeAgenda) + ', ' + dataCurta(String(data)) + ' às ' + horaTxt;
+  }
+
+  function botaoPop(texto, classe) {
+    const b = el('button', classe || '', texto);
+    b.type = 'button';
+    return b;
+  }
+
+  const separador = () => el('hr', 'pop-sep');
+
+  function msgPop(p, texto, tipo) {
+    p.className = 'pop-msg' + (tipo ? ' ' + tipo : '');
+    p.textContent = texto || '';
+  }
+
+  function novaMsg() {
+    const p = el('p', 'pop-msg');
+    p.setAttribute('aria-live', 'polite');
+    return p;
+  }
+
+  /** Limpa o popup, dá o título e abre (modal). Devolve o corpo e o número desta sessão. */
+  function abrirPopup(titulo, origem) {
+    if (origem) popOrigem = origem;
+    botaoAviso = null;
+    $('popTitulo').textContent = titulo;
+    $('popCorpo').textContent = '';
+    if (!popup.open) popup.showModal();
+    return { corpo: $('popCorpo'), sessao: ++popSessao };
+  }
+
+  function fecharPopup() {
+    if (popup.open) popup.close();
+  }
+
+  popup.addEventListener('close', () => {
+    popSessao++;
+    botaoAviso = null;
+    $('popCorpo').textContent = '';
+    if (recarregarAoFechar) {
+      recarregarAoFechar = false;
+      carregarAgenda(true);
+    }
+    if (popOrigem && document.contains(popOrigem)) popOrigem.focus();
+    popOrigem = null;
+  });
+  // O <dialog> não tem padding (a caixa interna tem): clique nele mesmo é clique no fundo.
+  popup.addEventListener('click', (e) => { if (e.target === popup) fecharPopup(); });
+  $('popFechar').onclick = fecharPopup;
+  popup.addEventListener('keydown', (e) => {
+    if (e.key !== 'Tab') return;
+    const focaveis = Array.from(popup.querySelectorAll('button, select, input, [tabindex]:not([tabindex="-1"])'))
+      .filter((x) => !x.disabled && x.getClientRects().length > 0);
+    if (!focaveis.length) { e.preventDefault(); return; }
+    const primeiro = focaveis[0];
+    const derradeiro = focaveis[focaveis.length - 1];
+    if (e.shiftKey && (document.activeElement === primeiro || !popup.contains(document.activeElement))) {
+      e.preventDefault();
+      derradeiro.focus();
+    } else if (!e.shiftKey && (document.activeElement === derradeiro || !popup.contains(document.activeElement))) {
+      e.preventDefault();
+      primeiro.focus();
+    }
+  });
+
+  /** "... e avisar": só habilitado com o WhatsApp conectado (status lido a cada 3 s). */
+  function atualizarBotaoAviso() {
+    if (!botaoAviso) return;
+    const ligado = whatsappConectado();
+    botaoAviso.botao.disabled = !ligado || !botaoAviso.pronto();
+    botaoAviso.nota.textContent = ligado ? '' : SEM_WHATSAPP;
+    botaoAviso.nota.hidden = ligado;
+  }
+
+  /** Rodapé comum: nota do WhatsApp, mensagem de status e os três botões. */
+  function rodapeDecisao(corpo, rotuloSem, rotuloCom, classeSem, classeCom) {
+    const msg = novaMsg();
+    const nota = el('p', 'pop-nota');
+    const voltar = botaoPop('Voltar', 'discreto');
+    voltar.onclick = fecharPopup;
+    const sem = botaoPop(rotuloSem, classeSem);
+    const com = botaoPop(rotuloCom, classeCom);
+    const acoes = el('div', 'pop-acoes');
+    acoes.append(voltar, sem, com);
+    corpo.append(separador(), msg, nota, acoes);
+    return { msg, nota, voltar, sem, com };
+  }
+
+  /** Um clique = um pedido de envio. Falhou: diz o motivo e oferece tentar de novo (outro clique). */
+  async function avisarCliente(id, tipo, nota, acoes, sessao) {
+    msgPop(nota, 'Enviando aviso…');
+    let r = null;
+    try {
+      r = await api('POST', '/api/agendamentos/avisar', { id, tipo });
+    } catch (e) { r = null; }
+    if (sessao !== popSessao) return;
+    if (r && r.enviado) {
+      msgPop(nota, 'Cliente avisado pelo WhatsApp.', 'certo');
+      return;
+    }
+    msgPop(nota, (r && (r.motivo || r.erro)) || 'Não consegui enviar. A alteração já está salva.', 'falha');
+    const outra = botaoPop('Tentar avisar de novo', 'primario');
+    outra.onclick = () => { outra.remove(); avisarCliente(id, tipo, nota, acoes, sessao); };
+    acoes.appendChild(outra);
+  }
+
+  /** Já gravou: resultado na mesma janela e, se o dono pediu, o envio do aviso. */
+  function concluir(titulo, linha, r, previaMostrada, avisar) {
+    recarregarAoFechar = true;
+    const { corpo, sessao } = abrirPopup(titulo);
+    corpo.appendChild(el('p', 'pop-linha', linha));
+    const nota = novaMsg();
+    const acoes = el('div', 'pop-acoes');
+    const fechar = botaoPop('Fechar');
+    fechar.onclick = fecharPopup;
+    acoes.appendChild(fechar);
+    corpo.append(separador(), nota, acoes);
+    fechar.focus();
+    if (!avisar) { msgPop(nota, 'Cliente não avisado.'); return; }
+    const aviso = r.aviso || {};
+    if (aviso.texto !== previaMostrada) {
+      // Texto do servidor diferente da prévia (ex.: nome da barbearia mudou): nada sai sem ver o texto real.
+      const bloco = [separador(), el('p', 'pop-rotulo', 'Mensagem ao cliente'), el('blockquote', 'previa', String(aviso.texto || ''))];
+      corpo.insertBefore(bloco[2], nota.previousSibling);
+      corpo.insertBefore(bloco[1], bloco[2]);
+      corpo.insertBefore(bloco[0], bloco[1]);
+      msgPop(nota, 'O texto mudou. Confira acima antes de enviar.', 'falha');
+      if (!aviso.texto) return;
+      const enviar = botaoPop('Enviar esta mensagem', 'primario cheio');
+      enviar.onclick = () => { enviar.remove(); avisarCliente(r.reserva.id, aviso.tipo, nota, acoes, sessao); };
+      acoes.appendChild(enviar);
+      return;
+    }
+    avisarCliente(r.reserva.id, aviso.tipo, nota, acoes, sessao);
+  }
+
+  function abrirCancelar(a, origem) {
+    const { corpo, sessao } = abrirPopup('Cancelar horário?', origem);
+    const linha = (a.apelido || 'sem apelido') + ' · ' + quandoTexto(a.data, a.hora);
+    const previa = textoAvisoPainel('cancelado', { apelido: a.apelido, data: a.data, hora: a.hora });
+    corpo.append(el('p', 'pop-linha', linha), separador(), el('p', 'pop-rotulo', 'Mensagem ao cliente'), el('blockquote', 'previa', previa));
+    const { msg, nota, voltar, sem, com } = rodapeDecisao(corpo, 'Cancelar sem avisar', 'Cancelar e avisar', 'perigo', 'perigo cheio');
+    let ocupado = false;
+    botaoAviso = { botao: com, nota, pronto: () => !ocupado };
+    async function executar(avisar) {
+      if (ocupado) return;
+      ocupado = true;
+      sem.disabled = true;
+      com.disabled = true;
+      msgPop(msg, 'Cancelando…');
+      let r = null;
+      try { r = await api('POST', '/api/agendamentos/cancelar', { id: a.id }); } catch (e) { r = null; }
+      if (sessao !== popSessao || !popup.open) { if (r && r.ok) carregarAgenda(true); return; }
+      if (!r || !r.ok) {
+        ocupado = false;
+        sem.disabled = false;
+        msgPop(msg, (r && r.erro) || 'Não consegui cancelar. Nada foi alterado.', 'falha');
+        atualizarBotaoAviso();
+        return;
+      }
+      concluir('Horário cancelado', linha, r, previa, avisar);
+    }
+    sem.onclick = () => executar(false);
+    com.onclick = () => executar(true);
+    atualizarBotaoAviso();
+    voltar.focus();
+  }
+
+  function abrirEditar(a, origem) {
+    const { corpo, sessao } = abrirPopup('Editar horário', origem);
+    const viva = () => sessao === popSessao && popup.open;
+    corpo.append(
+      el('p', 'pop-linha', (a.apelido || 'sem apelido') + ' · ' + (a.barbeiro || '—')),
+      el('p', 'pop-sub', 'Agora: ' + quandoTexto(a.data, a.hora)),
+      separador()
+    );
+    const rotulo = el('label', 'pop-rotulo', 'Novo dia');
+    rotulo.htmlFor = 'popData';
+    const sel = el('select');
+    sel.id = 'popData';
+    sel.disabled = true;
+    sel.appendChild(el('option', '', 'Carregando dias…'));
+    const rotHoras = el('p', 'pop-rotulo', 'Horário livre');
+    rotHoras.id = 'popRotHoras';
+    const horas = el('div', 'horarios');
+    horas.setAttribute('role', 'group');
+    horas.setAttribute('aria-labelledby', 'popRotHoras');
+    horas.appendChild(el('span', 'sub', 'Escolha o dia.'));
+    const previa = el('blockquote', 'previa vazia', 'Escolha o dia e o horário.');
+    corpo.append(rotulo, sel, rotHoras, horas, separador(), el('p', 'pop-rotulo', 'Mensagem ao cliente'), previa);
+    const { msg, nota, sem, com } = rodapeDecisao(corpo, 'Salvar sem avisar', 'Salvar e avisar', 'primario', 'primario cheio');
+    let escolhida = '';
+    let previaTexto = '';
+    let ocupado = false;
+    botaoAviso = { botao: com, nota, pronto: () => !ocupado && !!escolhida };
+    const atualizarBotoes = () => {
+      sem.disabled = ocupado || !escolhida;
+      atualizarBotaoAviso();
+    };
+    const limparEscolha = (texto) => {
+      escolhida = '';
+      previaTexto = '';
+      previa.className = 'previa vazia';
+      previa.textContent = texto;
+      atualizarBotoes();
+    };
+    atualizarBotoes();
+    const base = '/api/agendamentos/livres?barbeiroId=' + encodeURIComponent(a.barbeiroId || '');
+
+    (async () => {
+      let r = null;
+      try { r = await api('GET', base); } catch (e) { r = null; }
+      if (!viva()) return;
+      sel.textContent = '';
+      if (!r || !r.ok) {
+        sel.appendChild(el('option', '', '—'));
+        msgPop(msg, (r && r.erro) || 'Não consegui ler os dias livres.', 'falha');
+        return;
+      }
+      const dias = (r.dias || []).filter((d) => typeof d === 'string');
+      if (!dias.length) {
+        sel.appendChild(el('option', '', 'Sem vaga nos próximos 30 dias'));
+        return;
+      }
+      const vazio = el('option', '', 'Escolha o dia');
+      vazio.value = '';
+      sel.appendChild(vazio);
+      dias.forEach((d) => {
+        const o = el('option', '', nomeDia(d, hojeAgenda) + ', ' + dataCurta(d));
+        o.value = d;
+        sel.appendChild(o);
+      });
+      sel.disabled = false;
+      sel.focus();
+    })();
+
+    async function carregarHoras() {
+      limparEscolha('Escolha o dia e o horário.');
+      horas.textContent = '';
+      const dia = sel.value;
+      if (!dia) { horas.appendChild(el('span', 'sub', 'Escolha o dia.')); return; }
+      horas.appendChild(el('span', 'sub', 'Carregando…'));
+      let r = null;
+      try { r = await api('GET', base + '&data=' + encodeURIComponent(dia)); } catch (e) { r = null; }
+      if (!viva() || sel.value !== dia) return;
+      horas.textContent = '';
+      if (!r || !r.ok) {
+        horas.appendChild(el('span', 'sub', (r && r.erro) || 'Não consegui ler os horários livres.'));
+        return;
+      }
+      const lista = (r.horarios || []).filter((h) => typeof h === 'string' && !(dia === a.data && h === a.hora));
+      if (!lista.length) { horas.appendChild(el('span', 'sub', 'Nenhum horário livre nesse dia.')); return; }
+      lista.forEach((h) => {
+        const b = botaoPop(h);
+        b.setAttribute('aria-pressed', 'false');
+        b.onclick = () => {
+          escolhida = h;
+          horas.querySelectorAll('button').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+          previaTexto = textoAvisoPainel('reagendado', { apelido: a.apelido, barbearia: nomeLoja(), data: dia, hora: h });
+          previa.className = 'previa';
+          previa.textContent = previaTexto;
+          msgPop(msg, '');
+          atualizarBotoes();
+        };
+        horas.appendChild(b);
+      });
+    }
+    sel.onchange = carregarHoras;
+
+    async function executar(avisar) {
+      if (ocupado || !sel.value || !escolhida) return;
+      ocupado = true;
+      sel.disabled = true;
+      atualizarBotoes();
+      msgPop(msg, 'Salvando…');
+      let r = null;
+      try { r = await api('POST', '/api/agendamentos/reagendar', { id: a.id, data: sel.value, hora: escolhida }); } catch (e) { r = null; }
+      if (!viva()) { if (r && r.ok) carregarAgenda(true); return; }
+      if (!r || !r.ok) {
+        ocupado = false;
+        sel.disabled = false;
+        await carregarHoras(); // o horário pode ter sido ocupado: mostra a lista atual
+        msgPop(msg, (r && r.erro) || 'Não consegui salvar. Nada foi alterado.', 'falha');
+        return;
+      }
+      concluir('Horário alterado', (r.reserva.apelido || 'sem apelido') + ' · ' + quandoTexto(r.reserva.data, r.reserva.hora),
+        r, previaTexto, avisar);
+    }
+    sem.onclick = () => executar(false);
+    com.onclick = () => executar(true);
+  }
+
   setInterval(() => { if (!document.hidden && !$('telaAgenda').hidden) carregarAgenda(false); }, 60000);
 
   async function acao(botao, url, corpo, pergunta) {
