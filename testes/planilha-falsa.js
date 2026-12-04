@@ -12,7 +12,7 @@ const http = require('http');
 const crypto = require('crypto');
 const Agenda = require('../src/agenda');
 
-const ACOES_DO_BOT = new Set(['contexto', 'minhasReservas', 'remarcar', 'cancelarCliente']);
+const ACOES_DO_BOT = new Set(['contexto', 'minhasReservas', 'agendamentos', 'remarcar', 'cancelarCliente']);
 
 function chaveIgual(recebida, esperada) {
   const a = crypto.createHash('sha256').update(String(recebida || '')).digest();
@@ -68,6 +68,18 @@ function criarPlanilhaFalsa(opcoes = {}) {
           .sort((a, b) => (a.data + a.hora).localeCompare(b.data + b.hora))
           .map((r) => ({ id: r.id, data: r.data, hora: r.hora, barbeiroId: r.barbeiroId, barbeiro: nomes[r.barbeiroId], apelido: r.apelido })),
       };
+    }
+    if (p.acao === 'agendamentos') {
+      const status = p.status || 'confirmado';
+      if (!['confirmado', 'cancelado', 'todos'].includes(status)) return { ok: false, erro: 'Status inválido.' };
+      const nomes = Object.fromEntries(dados.barbeiros.map((b) => [b.id, b.nome]));
+      const base = status === 'confirmado' ? ativas() : dados.reservas.filter((r) => status === 'todos' || r.status === 'cancelado');
+      const lista = base
+        .filter((r) => (!p.de || r.data >= p.de) && (!p.ate || r.data <= p.ate))
+        .map((r) => ({ id: r.id, data: r.data, hora: r.hora, apelido: r.apelido, telefone: r.telefone, barbeiro: nomes[r.barbeiroId] || '',
+          barbeiroId: r.barbeiroId, origem: r.origem || '', status: r.status === 'cancelado' ? 'cancelado' : 'confirmado', criadoEm: r.criadoEm || '' }))
+        .sort((a, b) => (a.data + a.hora).localeCompare(b.data + b.hora));
+      return { ok: true, agendamentos: status === 'cancelado' ? lista.reverse().slice(0, 50) : lista };
     }
     if (p.acao === 'reservar' || p.acao === 'remarcar') {
       let ignorar = null;

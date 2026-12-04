@@ -7,7 +7,7 @@
  *    e ignorado: nenhuma função o lê, e nada quebra por causa dele.
  *
  * Segurança:
- *  - Ações do bot (contexto, minhasReservas, remarcar, cancelarCliente) só por POST, com a
+ *  - Ações do bot (contexto, minhasReservas, agendamentos, remarcar, cancelarCliente) só por POST, com a
  *    chaveBot no corpo JSON. GET com essas ações é recusado.
  *  - chaveBot comparada em tempo constante (hash SHA-256 + XOR byte a byte).
  *  - Texto livre (apelido, nome...) é gravado como texto: valores que começam com
@@ -63,7 +63,8 @@ var CONFIG_PADRAO = [
 ];
 
 // Ações que exigem a chave do bot. Só aceitas por POST.
-var ACOES_DO_BOT = { contexto: true, minhasReservas: true, remarcar: true, cancelarCliente: true };
+var ACOES_DO_BOT = { contexto: true, minhasReservas: true, agendamentos: true, remarcar: true, cancelarCliente: true };
+var LIMITE_CANCELADOS = 50;
 
 // Mensagens que podem ser devolvidas como estão (o resto vira erro genérico).
 function ErroPublico(mensagem) { this.message = mensagem; this.publico = true; }
@@ -197,6 +198,9 @@ function executar(p) {
         ctx.reservas = reservasPublicas(p);
         return ctx;
       }
+      case 'agendamentos': // agenda do dono para o painel local: de, ate (yyyy-MM-dd) e status, todos opcionais
+        exigirChaveBot(p);
+        return { ok: true, agendamentos: agendamentos(p) };
       case 'cancelarCliente':
         exigirChaveBot(p);
         return comTrava(function () {
@@ -283,6 +287,27 @@ function reservasPublicas(p) {
   return reservasDoCliente(p).map(function (r) {
     return { id: r.id, data: r.data, hora: r.hora, barbeiroId: r.barbeiroId, barbeiro: r.barbeiro, apelido: r.apelido };
   });
+}
+
+// Agenda completa para o painel do dono. status: confirmado (padrão), cancelado ou todos.
+// Confirmado e todos: data e hora crescentes. Cancelado: data decrescente, no máximo 50.
+function agendamentos(p) {
+  var status = p.status || 'confirmado';
+  if (status !== 'confirmado' && status !== 'cancelado' && status !== 'todos') throw new ErroPublico('Status inválido.');
+  if (p.de) exigirData(p.de);
+  if (p.ate) exigirData(p.ate);
+  var nomes = {};
+  barbeirosDe(barbearia().id, true).forEach(function (x) { nomes[x.id] = x.nome; });
+  var base = status === 'confirmado' ? reservasAtivas()
+    : lerTabela('Reservas').filter(function (r) { return status === 'todos' || r.status === 'cancelado'; });
+  var lista = base.filter(function (r) { return (!p.de || r.data >= p.de) && (!p.ate || r.data <= p.ate); })
+    .map(function (r) {
+      return { id: r.id, data: r.data, hora: r.hora, apelido: r.apelido, telefone: r.telefone,
+               barbeiro: nomes[r.barbeiroId] || '', barbeiroId: r.barbeiroId, origem: r.origem,
+               status: r.status === 'cancelado' ? 'cancelado' : 'confirmado', criadoEm: r.criadoEm };
+    })
+    .sort(function (a, b) { return (a.data + a.hora).localeCompare(b.data + b.hora); });
+  return status === 'cancelado' ? lista.reverse().slice(0, LIMITE_CANCELADOS) : lista;
 }
 
 // ignorarId: na remarcação, a reserva antiga não bloqueia o novo horário.

@@ -32,13 +32,16 @@ const ERROS_PUBLICOS = new Set([
 ]);
 const ERRO_GENERICO = 'Não consegui concluir agora. Tente de novo em instantes.';
 
-const LEITURAS = new Set(['barbearia', 'minhasReservas', 'contexto']);
+const LEITURAS = new Set(['barbearia', 'minhasReservas', 'contexto', 'agendamentos']);
 const ESCRITAS = {
   reservar: ['barbeiro', 'data', 'hora', 'apelido', 'telefone', 'origem'],
   remarcar: ['id', 'barbeiro', 'data', 'hora', 'apelido', 'telefone', 'origem'],
   cancelarCliente: ['id', 'telefone'],
 };
-const PRECISA_CHAVE = new Set(['contexto', 'minhasReservas', 'remarcar', 'cancelarCliente']);
+const PRECISA_CHAVE = new Set(['contexto', 'minhasReservas', 'agendamentos', 'remarcar', 'cancelarCliente']);
+const STATUS_AGENDA = new Set(['confirmado', 'cancelado', 'todos']);
+const CACHE_AGENDA_MS = 60000;
+const MAX_AGENDAMENTOS = 500;
 
 /** Resposta do Codigo.gs para ação que ele não conhece (planilha ainda não republicada). */
 const ACAO_DESCONHECIDA = 'Ação desconhecida.';
@@ -122,6 +125,25 @@ function validarReservas(lista) {
     }));
 }
 
+/** Agenda do dono (ação "agendamentos"): só itens com data/hora válidas e campos de tamanho limitado. */
+function validarAgendamentos(lista) {
+  return (Array.isArray(lista) ? lista : [])
+    .filter((r) => r && typeof r.id === 'string' && ISO.test(String(r.data)) && HHMM.test(String(r.hora)))
+    .slice(0, MAX_AGENDAMENTOS)
+    .map((r) => ({
+      id: r.id.slice(0, 40),
+      data: r.data,
+      hora: r.hora,
+      apelido: String(r.apelido || '').slice(0, 30),
+      telefone: String(r.telefone || '').replace(/\D/g, '').slice(0, 13),
+      barbeiro: String(r.barbeiro || '').slice(0, 40),
+      barbeiroId: String(r.barbeiroId || '').slice(0, 40),
+      origem: String(r.origem || '').slice(0, 20),
+      status: r.status === 'cancelado' ? 'cancelado' : 'confirmado',
+      criadoEm: String(r.criadoEm || '').slice(0, 20),
+    }));
+}
+
 class Planilha {
   /**
    * opcoes: { url, chave, timeoutMs=10000, tentativasLeitura=2, esperaMs=500,
@@ -141,6 +163,8 @@ class Planilha {
     this._diagnostico = null; // { em, dados }
     this._reservas = new Map(); // telefone -> { em, reservas }
     this._semContextoDesde = 0; // > 0: a planilha não tem a ação "contexto" (versão antiga)
+    this._agenda = new Map(); // "de|ate|status" -> { em, dados }
+    this._agendaEmVoo = new Map(); // mesma chave -> Promise (duas abas pedindo junto = uma chamada)
   }
 
   /** "contexto" (uma chamada) ou "compatibilidade" (planilha antiga: duas em paralelo). */
@@ -223,7 +247,46 @@ class Planilha {
   limparCache() {
     this._cache = null;
     this._reservas.clear();
+    this._agenda.clear();
     this._semContextoDesde = 0;
+  }
+
+  /**
+   * Agenda do dono para o painel: { ok, agendamentos, em } ou { ok:false, erro }.
+   * de/ate: "yyyy-MM-dd" (opcionais). status: confirmado (padrão), cancelado ou todos.
+   * Cache de 60 s por combinação de filtros; opcoes.forcar ignora o cache.
+   */
+  async agendamentos({ de, ate, status } = {}, opcoes = {}) {
+    status = status || 'confirmado';
+    if (!STATUS_AGENDA.has(status) || (de && !ISO.test(de)) || (ate && !ISO.test(ate))) {
+      return { ok: false, erro: 'Filtro inválido.' };
+    }
+    if (!this.chave) return { ok: false, semChave: true, erro: 'CHAVE_BOT vazia no .env.' };
+    const chave = (de || '') + '|' + (ate || '') + '|' + status;
+    const agoraMs = Date.now();
+    const c = this._agenda.get(chave);
+    if (!opcoes.forcar && c && agoraMs - c.em < CACHE_AGENDA_MS) return c.dados;
+    if (!opcoes.forcar && this._agendaEmVoo.has(chave)) return this._agendaEmVoo.get(chave);
+
+    const params = { status };
+    if (de) params.de = de;
+    if (ate) params.ate = ate;
+    const promessa = this.chamar('agendamentos', params).then((res) => {
+      if (!res.ok) {
+        if (!res.conexao) this.log('[planilha] agendamentos recusado pela planilha (detalhe interno omitido)');
+        return { ok: false, conexao: !!res.conexao, erro: res.conexao ? 'A planilha não respondeu.' : 'A planilha recusou o pedido.' };
+      }
+      const dados = { ok: true, agendamentos: validarAgendamentos(res.agendamentos), em: agoraMs };
+      for (const [k, v] of this._agenda) if (agoraMs - v.em >= CACHE_AGENDA_MS) this._agenda.delete(k);
+      this._agenda.set(chave, { em: agoraMs, dados });
+      return dados;
+    });
+    this._agendaEmVoo.set(chave, promessa);
+    try {
+      return await promessa;
+    } finally {
+      if (this._agendaEmVoo.get(chave) === promessa) this._agendaEmVoo.delete(chave);
+    }
   }
 
   _reservasFrescas(telefone, agoraMs) {
@@ -420,4 +483,4 @@ class Planilha {
   }
 }
 
-module.exports = { Planilha, ERROS_PUBLICOS, ERRO_GENERICO, validarLoja };
+module.exports = { Planilha, ERROS_PUBLICOS, ERRO_GENERICO, validarLoja, validarAgendamentos, CACHE_AGENDA_MS };

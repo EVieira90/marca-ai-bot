@@ -3,7 +3,7 @@
 Bot que conversa com o cliente no WhatsApp e marca, remarca e cancela horários, gravando tudo na planilha do Google (Apps Script). É uma barbearia, um número e uma agenda.
 
 - Node.js 20+, **Baileys 7** (criptografia em WASM, sem navegador). Os motivos e os riscos estão em [SECURITY.md](SECURITY.md).
-- Painel local em `http://127.0.0.1:3000`: status, pareamento, troca de número, teste da conversa e diagnóstico da planilha.
+- Painel local em `http://127.0.0.1:3000` com duas telas: **Agenda** (padrão: agendados e cancelados de hoje, dos próximos 7 dias ou de todos os futuros, atualizada a cada 60 s, mais as conversas recentes) e **Configuração** (status e pareamento do WhatsApp, troca de número, diagnóstico da planilha e teste da conversa). A Agenda usa a ação `agendamentos` do `Codigo.gs` e exige `CHAVE_BOT`: depois de atualizar o `Codigo.gs`, republique a implantação.
 - A revisão de segurança da versão anterior (spike) está em [REVISAO.md](REVISAO.md).
 
 > ⚠️ **A pasta `dados/sessao/` equivale a acesso total à conta de WhatsApp do bot.** Quem tiver uma cópia dela lê e envia mensagens como o bot, sem precisar do celular. Ela fica fora do git, com permissão restrita. Nunca a envie por e-mail, nuvem ou pendrive sem criptografia.
