@@ -618,17 +618,61 @@ describe('painel: botões e popup', () => {
     assert.match(css, /\.agenda \.item \{ display: grid; grid-template-columns: 6\.5rem minmax\(0, 1fr\);/, 'layout original intacto');
   });
 
-  test('Esc, clique fora e foco preso; mensagem só sai no clique de autorizar', () => {
+  test('Esc, clique fora e foco preso', () => {
     assert.match(popupJs, /popup\.showModal\(\)/, 'modal nativo: Esc fecha e o resto da página fica inerte');
     assert.match(popupJs, /if \(e\.target === popup\) fecharPopup\(\)/);
     assert.match(popupJs, /e\.key !== 'Tab'/);
     assert.match(css, /dialog\.popup \{ padding: 0;/);
-    // a rota de aviso aparece uma vez, dentro do onclick do botão de autorizar
+  });
+
+  test('decisão de avisar na própria janela: "e avisar" / "sem avisar", Voltar discreto, separadores', () => {
+    assert.match(popupJs, /abrirPopup\('Cancelar horário\?', origem\)/);
+    assert.match(popupJs, /rodapeDecisao\(corpo, 'Cancelar sem avisar', 'Cancelar e avisar', 'perigo', 'perigo cheio'\)/);
+    assert.match(popupJs, /rodapeDecisao\(corpo, 'Salvar sem avisar', 'Salvar e avisar', 'primario', 'primario cheio'\)/);
+    assert.match(popupJs, /botaoPop\('Voltar', 'discreto'\)/);
+    assert.match(popupJs, /const SEM_WHATSAPP = 'WhatsApp desconectado: não dá para avisar agora\.'/);
+    assert.match(popupJs, /botaoAviso\.botao\.disabled = !ligado \|\| !botaoAviso\.pronto\(\)/, 'com aviso: bloqueado sem WhatsApp');
+    assert.doesNotMatch(popupJs, /livre para outros clientes|Autorizar o bot/);
+    assert.ok((popupJs.match(/separador\(\)/g) || []).length >= 5, 'linhas entre dados / mensagem / botões');
+    assert.match(css, /\.pop-sep \{ border: 0; border-top: 1px solid var\(--line\);/);
+    // as duas opções gravam; só "e avisar" passa avisar=true
+    for (const verbo of ['cancelar', 'reagendar']) assert.equal(js.split("'/api/agendamentos/" + verbo + "'").length - 1, 1, verbo);
+    assert.match(popupJs, /sem\.onclick = \(\) => executar\(false\);\n\s+com\.onclick = \(\) => executar\(true\);/);
+  });
+
+  test('aviso só no clique: rota chamada em um único lugar, e só se o texto do servidor for o da prévia', () => {
     assert.equal(js.split("'/api/agendamentos/avisar'").length - 1, 1);
-    const clique = popupJs.slice(popupJs.indexOf('avisar.onclick'), popupJs.indexOf("'/api/agendamentos/avisar'"));
-    assert.ok(clique.length > 0 && clique.length < 400, 'chamada dentro do onclick');
-    assert.match(popupJs, /'Autorizar o bot a avisar o cliente'/);
-    assert.match(popupJs, /avisoAtual\.botao\.disabled = !conectado/);
-    assert.match(popupJs, /el\('blockquote', 'previa', aviso\.texto\)/, 'prévia é o texto do servidor, sem montar outro');
+    const fn = popupJs.slice(popupJs.indexOf('async function avisarCliente'), popupJs.indexOf('/** Já gravou'));
+    assert.ok(fn.includes("'/api/agendamentos/avisar'"));
+    const concluir = popupJs.slice(popupJs.indexOf('function concluir('), popupJs.indexOf('function abrirCancelar('));
+    assert.match(concluir, /if \(!avisar\) \{ msgPop\(nota, 'Cliente não avisado\.'\); return; \}/);
+    assert.match(concluir, /if \(aviso\.texto !== previaMostrada\)/);
+    assert.ok(concluir.indexOf('aviso.texto !== previaMostrada') < concluir.lastIndexOf('avisarCliente(r.reserva.id'));
+    assert.match(popupJs, /el\('blockquote', 'previa', previa\)/);
+  });
+
+  test('prévia do painel é idêntica ao texto que o servidor envia (src/avisos.js)', () => {
+    const vm = require('vm');
+    const trecho = js.slice(js.indexOf('// <aviso>'), js.indexOf('// </aviso>'));
+    assert.ok(trecho.includes('function textoAvisoPainel'));
+    const caixa = {};
+    vm.runInNewContext(trecho + '\nthis.textoAvisoPainel = textoAvisoPainel;', caixa);
+    const casos = [
+      { apelido: 'Ana', barbearia: 'Barbearia Única', data: '2026-12-04', hora: '10:00' },
+      { apelido: '', barbearia: '', data: '2026-12-06', hora: '09:30' },
+      { apelido: '*Ana*\n_x_ ~y~\u200b', barbearia: 'Loja *Top*', data: '2027-01-02', hora: '18:30' },
+      { apelido: 'x'.repeat(50), barbearia: 'y'.repeat(100), data: '2026-02-28', hora: '23:59' },
+      { apelido: '  Zé  ', barbearia: 'Barbearia do Zé', data: '2026-12-08', hora: '08:00' },
+    ];
+    for (const c of casos) {
+      for (const tipo of ['reagendado', 'cancelado']) assert.equal(caixa.textoAvisoPainel(tipo, c), textoAviso(tipo, c), tipo + ' ' + JSON.stringify(c));
+    }
+  });
+
+  test('botões da agenda pintados: Editar neutro/primário, Cancelar perigo, com texto', () => {
+    assert.match(js, /el\('button', 'editar', 'Editar'\)/);
+    assert.match(js, /el\('button', 'perigo', 'Cancelar'\)/);
+    assert.match(css, /\.agenda \.acoes \.editar \{ color: var\(--gold\); border-color: #6b5426; background: #1f1a10; \}/);
+    assert.match(css, /\.agenda \.acoes \.perigo \{ color: #f08a83; border-color: #7a2f2a; background: #241414; \}/);
   });
 });
