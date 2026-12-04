@@ -132,7 +132,9 @@ function enviar(texto) {
   ]).then(function (res) {
     var loja = res[0], minhas = res[1];
     if (!loja.ok) return { mensagens: [loja.conexao ? 'Tive um problema para falar com a agenda. Tente de novo.' : loja.erro] };
-    if (!minhas.ok) return { mensagens: ['(Simulador) ' + minhas.erro + ' Confira a chave do bot.'] };
+    if (!minhas.ok) return { mensagens: ['(Simulador) ' + minhas.erro + (/desconhecida/.test(minhas.erro)
+      ? ' A planilha ainda está com a versão antiga: publique uma Nova versão em Implantar > Gerenciar implantações.'
+      : ' Confira a chave do bot.')] };
     $('nomeChat').textContent = loja.barbearia.nome;
     var ctx = { telefone: tel, minhas: minhas.reservas };
     var r = Bot.responder(texto, estado, loja, ctx);
