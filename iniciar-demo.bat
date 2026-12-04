@@ -9,9 +9,9 @@ if not errorlevel 1 goto py
 echo Python nao encontrado. Instale em https://www.python.org/downloads/ e marque "Add python.exe to PATH".
 goto fim
 :python
-python servidor.py
+python servidor.py %*
 goto fim
 :py
-py servidor.py
+py servidor.py %*
 :fim
 pause
