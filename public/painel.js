@@ -188,7 +188,7 @@
   });
 
   // --- agenda: sempre todos os agendados de hoje em diante ---
-  const DIAS = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'];
+  const DIAS = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'];
   const ORIGENS = { whatsapp: 'WhatsApp', painel: 'Painel', site: 'Site' };
   let pedidoAgenda = 0;
 
@@ -198,12 +198,18 @@
     return x.getFullYear() + '-' + String(x.getMonth() + 1).padStart(2, '0') + '-' + String(x.getDate()).padStart(2, '0');
   }
 
-  /** "hoje", "amanhã" ou "sex, 11/12". */
+  /** "hoje", "amanhã" ou o dia da semana por extenso ("sexta"). */
   function nomeDia(iso, hoje) {
     if (iso === hoje) return 'hoje';
     if (iso === somarDias(hoje, 1)) return 'amanhã';
     const [a, m, d] = iso.split('-').map(Number);
-    return DIAS[new Date(a, m - 1, d, 12).getDay()] + ', ' + String(d).padStart(2, '0') + '/' + String(m).padStart(2, '0');
+    return DIAS[new Date(a, m - 1, d, 12).getDay()] || '—';
+  }
+
+  /** "2026-12-11" → "11/12". */
+  function dataCurta(iso) {
+    const [, m, d] = iso.split('-');
+    return d && m ? d + '/' + m : '—';
   }
 
   function el(tag, classe, texto) {
@@ -221,14 +227,18 @@
   }
 
   /**
-   * Um agendamento. Título: dia, hora e cliente. Abaixo, campos rotulados.
+   * Um agendamento. Esquerda: dia (HOJE/AMANHÃ/SEXTA) sobre a data DD/MM.
+   * Direita: hora e cliente; abaixo, campos rotulados.
    * Todo dado da planilha entra por textContent.
    */
   function itemAgenda(a, hoje) {
     const cancelado = a.status === 'cancelado';
     const li = el('li', 'item' + (cancelado ? ' cancelado' : ''));
+    const data = String(a.data || '');
+    const quando = el('div', 'quando');
+    quando.append(el('span', 'dia', nomeDia(data, hoje)), el('span', 'data', dataCurta(data)));
+    const corpo = el('div', 'corpo');
     const titulo = el('div', 'titulo');
-    titulo.appendChild(el('span', 'dia', nomeDia(String(a.data || ''), hoje)));
     titulo.appendChild(el('span', 'hora', a.hora));
     titulo.appendChild(el('span', 'nome', a.apelido || 'sem apelido'));
     if (cancelado) titulo.appendChild(el('span', 'tag err', 'cancelado'));
@@ -237,7 +247,8 @@
     const origem = String(a.origem || '').toLowerCase();
     campo(campos, 'Origem', ORIGENS[origem] || a.origem || '—');
     campo(campos, 'Telefone', fmtNum(a.telefone));
-    li.append(titulo, campos);
+    corpo.append(titulo, campos);
+    li.append(quando, corpo);
     return li;
   }
 

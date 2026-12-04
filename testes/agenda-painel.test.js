@@ -342,6 +342,10 @@ describe('telas do painel', () => {
     for (const rotulo of ["'Barbeiro'", "'Origem'"]) assert.ok(js.includes('campo(campos, ' + rotulo), rotulo);
     assert.match(js, /whatsapp: 'WhatsApp', painel: 'Painel', site: 'Site'/);
     assert.doesNotMatch(js, /'com ' \+|'via ' \+/);
+    // coluna da esquerda: dia sobre a data; à direita, hora + cliente e os campos
+    assert.match(js, /quando\.append\(el\('span', 'dia', nomeDia\(data, hoje\)\), el\('span', 'data', dataCurta\(data\)\)\)/);
+    assert.match(js, /corpo\.append\(titulo, campos\)/);
+    assert.match(js, /li\.append\(quando, corpo\)/);
   });
 
   test('seções Agendados e Cancelados expansíveis, com contagem; Cancelados começa recolhido', () => {
