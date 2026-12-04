@@ -47,7 +47,7 @@ describe('chave do bot', () => {
       assert.ok(!c.url.includes(CHAVE));
     }
     const comChave = falsa.dados.chamadas.filter((c) => c.corpo.chave === CHAVE).map((c) => c.acao);
-    assert.ok(comChave.includes('minhasReservas') && comChave.includes('cancelarCliente'));
+    assert.ok(comChave.includes('contexto') && comChave.includes('cancelarCliente'));
     const semChave = falsa.dados.chamadas.filter((c) => ['barbearia', 'reservar'].includes(c.acao));
     assert.ok(semChave.every((c) => c.corpo.chave === undefined), 'ações públicas não levam a chave');
   });
@@ -165,7 +165,7 @@ describe('nunca executa nada vindo da mensagem', () => {
       assert.ok(!r.mensagens.join(' ').includes('49'));
     }
     assert.ok(chamadasRede.every((u) => u === url));
-    assert.ok(falsa.dados.chamadas.every((c) => ['barbearia', 'minhasReservas'].includes(c.acao)));
+    assert.ok(falsa.dados.chamadas.every((c) => ['contexto', 'barbearia', 'minhasReservas'].includes(c.acao)));
   });
 
   test('apelido com fórmula de planilha é neutralizado antes de gravar', async () => {

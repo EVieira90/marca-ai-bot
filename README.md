@@ -129,6 +129,7 @@ O bot **só lê texto** de conversas individuais, com até 500 caracteres. Grupo
 | "Configuração insegura ou inválida" ao subir | Leia a lista impressa: normalmente é `PAINEL_HOST` fora do loopback sem opt-in/token, ou `URL_PLANILHA` com `?`. |
 | Painel diz "URL_PLANILHA vazia" | Preencha o `.env` (termina em `/exec`). |
 | Planilha "a planilha recusou o pedido" | `Codigo.gs` antigo (refaça o passo 1 e publique **nova versão**), ou zero/duas barbearias ativas. |
+| Log "DEGRADADO: a planilha não tem a ação contexto" / painel "2 chamadas em paralelo" | `Codigo.gs` antigo: o bot funciona, mas cada mensagem custa duas idas ao Google em vez de uma. Refaça o passo 1 e publique **nova versão**; o bot volta sozinho a usar 1 chamada (sonda a cada 10 min ou no botão "Testar agora"). |
 | Remarcar/cancelar não aparece | `CHAVE_BOT` vazia ou diferente da aba Config. |
 | Código de pareamento não funciona | `BOT_NUMERO` tem que ser o mesmo do celular; confira DDD e o 9. |
 | "Outro processo abriu esta mesma sessão" | Há outro bot rodando com a mesma `dados/sessao/`. Feche-o. |
