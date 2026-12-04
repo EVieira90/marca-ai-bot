@@ -140,6 +140,7 @@ function criarServidor({ cfg, conversa, whatsapp, planilha, estado, log, salvarN
       chaveBot: !!cfg.chaveBot,
       planilhaConfigurada: planilha.configurada,
       planilha: planilha.ultimoDiagnostico(),
+      planilhaModo: planilha.modo,
       whatsapp: whatsapp.resumo(),
       conversas: estado.resumo(redigirTelefone, 30),
       exposto: !local,
@@ -152,7 +153,14 @@ function criarServidor({ cfg, conversa, whatsapp, planilha, estado, log, salvarN
     if (!msg) throw new ErroEntrada('Texto vazio.');
     const tel = telefoneTeste(corpo);
     const r = await conversa.simular(msg, tel);
-    res.json({ ok: true, mensagens: (r.mensagens || []).map(String), etapa: String(r.etapa || '') });
+    const d = r.diagnostico || {};
+    res.json({
+      ok: true,
+      mensagens: (r.mensagens || []).map(String),
+      etapa: String(r.etapa || ''),
+      // Só números e um rótulo fixo: tempo da resposta e idas ao Apps Script.
+      diagnostico: { ms: Number(d.ms) || 0, chamadas: Number(d.chamadas) || 0, modo: String(d.modo || '').slice(0, 20) },
+    });
   });
 
   app.post('/api/simular/reiniciar', (req, res) => {

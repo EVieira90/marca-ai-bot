@@ -12,7 +12,7 @@ const http = require('http');
 const crypto = require('crypto');
 const Agenda = require('../src/agenda');
 
-const ACOES_DO_BOT = new Set(['minhasReservas', 'remarcar', 'cancelarCliente']);
+const ACOES_DO_BOT = new Set(['contexto', 'minhasReservas', 'remarcar', 'cancelarCliente']);
 
 function chaveIgual(recebida, esperada) {
   const a = crypto.createHash('sha256').update(String(recebida || '')).digest();
@@ -32,6 +32,7 @@ function criarPlanilhaFalsa(opcoes = {}) {
   };
   const comportamento = {
     atrasoMs: opcoes.atrasoMs || 0, // simula planilha lenta
+    semContexto: !!opcoes.semContexto, // simula Codigo.gs antigo, sem a ação "contexto"
     erroInterno: null, // força { ok:false, erro: <texto> } em todas as ações
   };
 
@@ -40,8 +41,12 @@ function criarPlanilhaFalsa(opcoes = {}) {
 
   function responder(p) {
     if (comportamento.erroInterno) return { ok: false, erro: comportamento.erroInterno };
+    if (p.acao === 'contexto' && comportamento.semContexto) return { ok: false, erro: 'Ação desconhecida.' };
     if (ACOES_DO_BOT.has(p.acao) && !chaveIgual(p.chave, dados.chave)) return { ok: false, erro: 'Chave do bot inválida.' };
 
+    if (p.acao === 'contexto') {
+      return Object.assign(responder({ acao: 'barbearia' }), { reservas: responder({ acao: 'minhasReservas', telefone: p.telefone, chave: p.chave }).reservas });
+    }
     if (p.acao === 'barbearia') {
       const ids = dados.barbeiros.map((b) => b.id);
       return {

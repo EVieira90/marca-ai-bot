@@ -11,6 +11,12 @@
  *  - Resposta com tamanho máximo e formato validado antes de chegar ao bot.js.
  *  - A mensagem de erro que chega ao cliente do WhatsApp vem de uma lista fechada;
  *    detalhe interno da planilha nunca é repassado.
+ *
+ * Latência: cada ida ao Apps Script custa 2–3 s. Por isso a conversa pede tudo de
+ * uma vez com a ação "contexto" (loja + reservas do cliente). Planilha antiga, sem
+ * "contexto", cai para barbearia + minhasReservas EM PARALELO, com aviso no log.
+ * Caches curtos (loja 15 s, reservas do cliente 12 s) não arriscam horário
+ * duplicado: a planilha revalida a disponibilidade dentro do LockService ao gravar.
  */
 'use strict';
 
@@ -26,13 +32,18 @@ const ERROS_PUBLICOS = new Set([
 ]);
 const ERRO_GENERICO = 'Não consegui concluir agora. Tente de novo em instantes.';
 
-const LEITURAS = new Set(['barbearia', 'minhasReservas']);
+const LEITURAS = new Set(['barbearia', 'minhasReservas', 'contexto']);
 const ESCRITAS = {
   reservar: ['barbeiro', 'data', 'hora', 'apelido', 'telefone', 'origem'],
   remarcar: ['id', 'barbeiro', 'data', 'hora', 'apelido', 'telefone', 'origem'],
   cancelarCliente: ['id', 'telefone'],
 };
-const PRECISA_CHAVE = new Set(['minhasReservas', 'remarcar', 'cancelarCliente']);
+const PRECISA_CHAVE = new Set(['contexto', 'minhasReservas', 'remarcar', 'cancelarCliente']);
+
+/** Resposta do Codigo.gs para ação que ele não conhece (planilha ainda não republicada). */
+const ACAO_DESCONHECIDA = 'Ação desconhecida.';
+const REPROVAR_CONTEXTO_MS = 10 * 60 * 1000; // planilha antiga: tenta "contexto" de novo a cada 10 min
+const MAX_CACHE_RESERVAS = 500;
 
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
@@ -114,7 +125,7 @@ function validarReservas(lista) {
 class Planilha {
   /**
    * opcoes: { url, chave, timeoutMs=10000, tentativasLeitura=2, esperaMs=500,
-   *           cacheMs=15000, log, fetch }
+   *           cacheMs=15000, cacheReservasMs=12000, log, fetch }
    */
   constructor(opcoes = {}) {
     this.url = opcoes.url || '';
@@ -123,10 +134,18 @@ class Planilha {
     this.tentativasLeitura = Math.min(Math.max(opcoes.tentativasLeitura || 2, 1), 3);
     this.esperaMs = opcoes.esperaMs === undefined ? 500 : opcoes.esperaMs;
     this.cacheMs = opcoes.cacheMs === undefined ? 15000 : opcoes.cacheMs;
+    this.cacheReservasMs = Math.min(opcoes.cacheReservasMs === undefined ? 12000 : opcoes.cacheReservasMs, 15000);
     this.log = opcoes.log || (() => {});
     this._fetch = opcoes.fetch || globalThis.fetch;
     this._cache = null; // { em, dados }
     this._diagnostico = null; // { em, dados }
+    this._reservas = new Map(); // telefone -> { em, reservas }
+    this._semContextoDesde = 0; // > 0: a planilha não tem a ação "contexto" (versão antiga)
+  }
+
+  /** "contexto" (uma chamada) ou "compatibilidade" (planilha antiga: duas em paralelo). */
+  get modo() {
+    return this._semContextoDesde ? 'compatibilidade' : 'contexto';
   }
 
   get configurada() {
@@ -176,30 +195,165 @@ class Planilha {
   /** Barbearia + equipe + horários ocupados (o que o bot.js precisa). Cache curto. */
   async loja(opcoes = {}) {
     const agoraMs = Date.now();
-    if (!opcoes.forcar && this._cache && agoraMs - this._cache.em < this.cacheMs) return this._cache.dados;
+    if (!opcoes.forcar && this._lojaFresca(agoraMs)) return this._cache.dados;
     const res = await this.chamar('barbearia');
-    if (res.ok) {
-      const dados = validarLoja(res);
-      if (!dados.barbeiros.length) return { ok: false, erro: 'Nenhum barbeiro ativo na planilha.' };
-      this._cache = { em: agoraMs, dados };
-      return dados;
-    }
+    if (res.ok) return this._guardarLoja(res, agoraMs);
+    return this._lojaFalhou(res, agoraMs);
+  }
+
+  _lojaFresca(agoraMs) {
+    return !!this._cache && agoraMs - this._cache.em < this.cacheMs;
+  }
+
+  _guardarLoja(res, agoraMs) {
+    const dados = validarLoja(res);
+    if (!dados.barbeiros.length) return { ok: false, erro: 'Nenhum barbeiro ativo na planilha.' };
+    this._cache = { em: agoraMs, dados };
+    return dados;
+  }
+
+  _lojaFalhou(res, agoraMs) {
     // Falhou: cache de até 1 minuto ainda serve (a planilha revalida na hora de gravar).
     if (this._cache && agoraMs - this._cache.em < 60000) return Object.assign({}, this._cache.dados, { velho: true });
     this.log('[planilha] barbearia indisponível:', res.conexao ? 'conexão' : 'erro da planilha');
     return { ok: false, conexao: !!res.conexao, erro: 'agenda indisponível' };
   }
 
+  /** Descarta tudo (botão "Testar agora" do painel) e volta a tentar a ação "contexto". */
   limparCache() {
     this._cache = null;
+    this._reservas.clear();
+    this._semContextoDesde = 0;
+  }
+
+  _reservasFrescas(telefone, agoraMs) {
+    const c = this._reservas.get(telefone);
+    return c && agoraMs - c.em < this.cacheReservasMs ? c.reservas : null;
+  }
+
+  _guardarReservas(telefone, reservas, agoraMs) {
+    if (!(this.cacheReservasMs > 0)) return;
+    this._reservas.delete(telefone);
+    this._reservas.set(telefone, { em: agoraMs, reservas });
+    if (this._reservas.size > MAX_CACHE_RESERVAS) {
+      for (const [tel, c] of this._reservas) {
+        if (this._reservas.size <= MAX_CACHE_RESERVAS && agoraMs - c.em < this.cacheReservasMs) break;
+        this._reservas.delete(tel);
+      }
+    }
   }
 
   /** Reservas futuras do cliente. Sem chave, lista vazia (agenda funciona, remarcar não). */
-  async minhasReservas(telefone) {
+  async minhasReservas(telefone, opcoes = {}) {
     if (!this.chave) return { ok: true, reservas: [], semChave: true };
+    const agoraMs = Date.now();
+    const frescas = !opcoes.forcar && this._reservasFrescas(telefone, agoraMs);
+    if (frescas) return { ok: true, reservas: frescas };
     const res = await this.chamar('minhasReservas', { telefone });
     if (!res.ok) return { ok: false, conexao: !!res.conexao };
-    return { ok: true, reservas: validarReservas(res.reservas) };
+    const reservas = validarReservas(res.reservas);
+    this._guardarReservas(telefone, reservas, agoraMs);
+    return { ok: true, reservas };
+  }
+
+  /**
+   * Tudo o que a conversa precisa para responder UMA mensagem:
+   *   { loja, minhas, chamadas, modo }  (loja e minhas no mesmo formato de loja()/minhasReservas())
+   * Caminho normal: no máximo UMA chamada HTTP (ação "contexto").
+   * Planilha antiga: barbearia + minhasReservas em paralelo (nunca em sequência).
+   */
+  async contexto(telefone) {
+    const agoraMs = Date.now();
+    if (!this.chave) {
+      const fresca = this._lojaFresca(agoraMs);
+      const loja = await this.loja();
+      return { loja, minhas: { ok: true, reservas: [], semChave: true }, chamadas: fresca ? 0 : 1, modo: 'barbearia' };
+    }
+
+    const frescas = this._reservasFrescas(telefone, agoraMs);
+    if (this._lojaFresca(agoraMs) && frescas) {
+      return { loja: this._cache.dados, minhas: { ok: true, reservas: frescas }, chamadas: 0, modo: 'cache' };
+    }
+
+    if (!this._semContextoDesde) {
+      const res = await this.chamar('contexto', { telefone });
+      if (res.ok) {
+        const loja = this._guardarLoja(res, agoraMs);
+        const reservas = validarReservas(res.reservas);
+        this._guardarReservas(telefone, reservas, agoraMs);
+        return { loja, minhas: { ok: true, reservas }, chamadas: 1, modo: 'contexto' };
+      }
+      if (res.conexao || res.erro !== ACAO_DESCONHECIDA) {
+        // Mesma regra de antes: sem as reservas do cliente a conversa não segue.
+        if (!res.conexao) this.log('[planilha] contexto recusado pela planilha (detalhe interno omitido)');
+        const loja = this._lojaFalhou(res, agoraMs);
+        return { loja, minhas: { ok: false, conexao: !!res.conexao }, chamadas: 1, modo: 'contexto' };
+      }
+      this._semContextoDesde = agoraMs;
+      this.log('[planilha] DEGRADADO: a planilha não tem a ação "contexto" (Codigo.gs antigo).',
+        'Usando barbearia + minhasReservas em paralelo (2 chamadas por mensagem). Republique o Codigo.gs.');
+      const [loja, minhas] = await Promise.all([this.loja(), this.minhasReservas(telefone)]);
+      return { loja, minhas, chamadas: 3, modo: 'compatibilidade' };
+    }
+
+    // Planilha antiga. A cada 10 min vê se ela já foi republicada, junto (em paralelo)
+    // com a queda: a sondagem nunca soma uma ida a mais no tempo de resposta.
+    const sondar = agoraMs - this._semContextoDesde >= REPROVAR_CONTEXTO_MS;
+    const chamadas = (this._lojaFresca(agoraMs) ? 0 : 1) + (frescas ? 0 : 1) + (sondar ? 1 : 0);
+    const [loja, minhas, sonda] = await Promise.all([
+      this.loja(),
+      this.minhasReservas(telefone),
+      sondar ? this.chamar('contexto', { telefone }, { tentativas: 1 }) : null,
+    ]);
+    if (sonda && sonda.ok) {
+      this._semContextoDesde = 0;
+      this.log('[planilha] a ação "contexto" voltou a responder: 1 chamada por mensagem.');
+    } else if (sondar) {
+      this._semContextoDesde = Date.now();
+    }
+    return { loja, minhas, chamadas, modo: 'compatibilidade' };
+  }
+
+  /**
+   * Depois de gravar, ajusta o cache com o que a própria planilha devolveu, em vez de
+   * jogar tudo fora (o que obrigaria a próxima mensagem a buscar tudo de novo).
+   * O carimbo de tempo NÃO é renovado: o resto da agenda continua expirando no prazo.
+   * Se não der para ajustar com certeza, descarta só o que ficou duvidoso.
+   */
+  _aposGravar(acao, reserva) {
+    const tel = acao.telefone;
+    const cacheRes = this._reservas.get(tel);
+    const antiga = acao.id && cacheRes ? cacheRes.reservas.find((r) => r.id === acao.id) : null;
+    const precisaAntiga = acao.tipo === 'remarcar' || acao.tipo === 'cancelarCliente';
+
+    if (this._cache) {
+      if (precisaAntiga && !antiga) {
+        this._cache = null; // não sei qual horário liberou: busca de novo
+      } else {
+        let ocupados = this._cache.dados.ocupados;
+        if (antiga) {
+          let tirou = false;
+          ocupados = ocupados.filter((o) => {
+            if (!tirou && o.barbeiroId === antiga.barbeiroId && o.data === antiga.data && o.hora === antiga.hora) return !(tirou = true);
+            return true;
+          });
+        }
+        if (reserva) ocupados = ocupados.concat([{ barbeiroId: reserva.barbeiroId, data: reserva.data, hora: reserva.hora }]);
+        this._cache = { em: this._cache.em, dados: Object.assign({}, this._cache.dados, { ocupados }) };
+      }
+    }
+
+    if (cacheRes && (!precisaAntiga || antiga)) {
+      let lista = cacheRes.reservas.filter((r) => !antiga || r.id !== antiga.id);
+      if (reserva) {
+        lista = lista
+          .concat([{ id: reserva.id, data: reserva.data, hora: reserva.hora, barbeiroId: reserva.barbeiroId, barbeiro: reserva.barbeiro, apelido: reserva.apelido }])
+          .sort((a, b) => (a.data + a.hora).localeCompare(b.data + b.hora));
+      }
+      this._reservas.set(tel, { em: cacheRes.em, reservas: lista });
+    } else {
+      this._reservas.delete(tel);
+    }
   }
 
   /** Executa a ação pedida pelo bot.js. Só campos conhecidos seguem para a planilha. */
@@ -210,22 +364,31 @@ class Planilha {
     for (const c of campos) if (acao[c] !== undefined && acao[c] !== null) params[c] = String(acao[c]).slice(0, 60);
     const res = await this.chamar(acao.tipo, params);
     if (res.ok) {
-      this.limparCache();
+      let reserva = null;
       if (res.reserva && typeof res.reserva === 'object') {
         const r = res.reserva;
-        return {
-          ok: true,
-          reserva: {
-            id: String(r.id || ''),
-            data: String(r.data || ''),
-            hora: String(r.hora || ''),
-            apelido: String(r.apelido || '').slice(0, 30),
-            barbeiroId: String(r.barbeiroId || ''),
-            barbeiro: String(r.barbeiro || '').slice(0, 40),
-          },
+        reserva = {
+          id: String(r.id || ''),
+          data: String(r.data || ''),
+          hora: String(r.hora || ''),
+          apelido: String(r.apelido || '').slice(0, 30),
+          barbeiroId: String(r.barbeiroId || ''),
+          barbeiro: String(r.barbeiro || '').slice(0, 40),
         };
       }
-      return { ok: true };
+      const valida = reserva && reserva.id && ISO.test(reserva.data) && HHMM.test(reserva.hora);
+      if (acao.tipo !== 'cancelarCliente' && !valida) {
+        this._cache = null; // resposta sem a reserva: não dá para ajustar o cache com certeza
+        this._reservas.delete(acao.telefone);
+      } else {
+        this._aposGravar(acao, valida ? reserva : null);
+      }
+      return reserva ? { ok: true, reserva } : { ok: true };
+    }
+    // A planilha viu a agenda mudar (outro cliente pegou o horário): o cache está velho.
+    if (!res.conexao) {
+      this._cache = null;
+      this._reservas.delete(acao.telefone);
     }
     if (res.conexao) return { ok: false, conexao: true, erro: ERRO_GENERICO };
     const publico = ERROS_PUBLICOS.has(res.erro);

@@ -40,17 +40,29 @@ class Conversa {
     }
   }
 
+  /** Diagnóstico (painel): tempo total e quantas idas ao Apps Script a mensagem custou. */
   async _responder(texto, telefone, chave, opcoes) {
+    const inicio = Date.now();
+    const diag = { ms: 0, chamadas: 0, modo: '' };
+    const r = await this._atender(texto, telefone, chave, opcoes, diag);
+    diag.ms = Date.now() - inicio;
+    return Object.assign(r, { diagnostico: diag });
+  }
+
+  async _atender(texto, telefone, chave, opcoes, diag) {
     const agora = opcoes.agora || this.relogio.agora();
     const memoria = this.estado.ler(chave);
     const estado = memoria.estado || {};
 
-    const loja = await this.planilha.loja();
+    // UMA ida à planilha (ação "contexto"): loja + reservas do cliente juntas.
+    const c = await this.planilha.contexto(telefone);
+    diag.chamadas = c.chamadas;
+    diag.modo = c.modo;
+    const loja = c.loja;
+    const minhas = c.minhas;
     if (!loja.ok) return { ok: false, mensagens: [FALHA_AGENDA] };
-
-    const minhas = await this.planilha.minhasReservas(telefone);
     if (!minhas.ok) {
-      this.log('[conversa] minhasReservas falhou para', redigirTelefone(telefone));
+      this.log('[conversa] reservas do cliente indisponíveis para', redigirTelefone(telefone));
       return { ok: false, mensagens: ['Não consegui consultar seus horários agora. 😕\nTente de novo em instantes.'] };
     }
 
@@ -73,6 +85,7 @@ class Conversa {
 
     const acao = Object.assign({}, r.acao, { origem: opcoes.origem === 'painel' ? 'painel' : 'whatsapp' });
     const resp = await this.planilha.executar(acao);
+    diag.chamadas += 1;
     let fim;
     try {
       fim = Bot.resultado(resp, acao, r.estado, loja, ctx);

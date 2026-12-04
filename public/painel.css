@@ -41,6 +41,7 @@ button { cursor: pointer; } button:hover { border-color: var(--gold); } button:d
 .msg.eu { align-self: flex-end; background: var(--eu); }
 .msg.ele { align-self: flex-start; background: var(--ele); }
 .msg.info { align-self: center; color: var(--muted); font-size: .8rem; }
+.msg.digitando { align-self: flex-start; background: var(--ele); color: var(--muted); font-style: italic; }
 .enviar { display: flex; gap: 8px; padding: 8px; border-top: 1px solid var(--line); }
 .enviar input { flex: 1; min-width: 0; }
 .atalhos { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
