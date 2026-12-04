@@ -191,15 +191,15 @@ describe('pausa quando o dono responde', () => {
 });
 
 describe('conversa do bot com ele mesmo (self-chat)', () => {
-  // Número do bot: 55 21 98301-9675 (o mesmo formato do log real; não é número de cliente).
-  const EU = { id: '5521983019675:7@s.whatsapp.net', lid: '123456789012345:7@lid' };
-  const MEU_PN = '5521983019675@s.whatsapp.net';
+  // Número fictício do bot.
+  const EU = { id: '5511900001234:7@s.whatsapp.net', lid: '123456789012345:7@lid' };
+  const MEU_PN = '5511900001234@s.whatsapp.net';
   const MEU_LID = '123456789012345@lid';
 
   test('mensagem do dono no próprio número é atendida e não pausa', async () => {
     const { wa, recebidas, enviadas, pausas } = montar({ user: EU });
     assert.equal(await wa.tratar(texto(MEU_PN, 'oi', { fromMe: true })), 'respondida');
-    assert.deepEqual(recebidas, [['oi', '21983019675', { proprio: true }]]);
+    assert.deepEqual(recebidas, [['oi', '11900001234', { proprio: true }]]);
     assert.deepEqual(enviadas, [[MEU_PN, 'resposta 1'], [MEU_PN, 'resposta 2']]);
     assert.equal(pausas.length, 0);
   });
@@ -208,7 +208,7 @@ describe('conversa do bot com ele mesmo (self-chat)', () => {
     const { wa, recebidas, pausas } = montar({ user: EU });
     assert.equal(await wa.tratar(texto(MEU_LID, 'oi', { fromMe: true })), 'respondida');
     assert.equal(await wa.tratar(texto('123456789012345:7@lid', '1', { fromMe: true })), 'respondida');
-    assert.deepEqual(recebidas.map((r) => r[1]), ['21983019675', '21983019675']);
+    assert.deepEqual(recebidas.map((r) => r[1]), ['11900001234', '11900001234']);
     assert.equal(pausas.length, 0);
   });
 
