@@ -8,8 +8,8 @@
  *
  * Segurança:
  *  - Ações do bot (contexto, minhasReservas, agendamentos, remarcar, cancelarCliente) e do painel do
- *    dono (cancelarDono, reagendarDono) só por POST, com a chaveBot no corpo JSON. GET com essas
- *    ações é recusado. Toda escrita roda dentro de comTrava (LockService).
+ *    dono (cancelarDono, reagendarDono, salvarConfigBarbeiro) só por POST, com a chaveBot no corpo
+ *    JSON. GET com essas ações é recusado. Toda escrita roda dentro de comTrava (LockService).
  *  - chaveBot comparada em tempo constante (hash SHA-256 + XOR byte a byte).
  *  - Texto livre (apelido, nome...) é gravado como texto: valores que começam com
  *    = + - @ recebem um apóstrofo na frente, para nunca virarem fórmula.
@@ -65,7 +65,7 @@ var CONFIG_PADRAO = [
 
 // Ações que exigem a chave do bot. Só aceitas por POST.
 var ACOES_DO_BOT = { contexto: true, minhasReservas: true, agendamentos: true, remarcar: true, cancelarCliente: true,
-                     cancelarDono: true, reagendarDono: true };
+                     cancelarDono: true, reagendarDono: true, salvarConfigBarbeiro: true };
 var LIMITE_CANCELADOS = 50;
 
 // Mensagens que podem ser devolvidas como estão (o resto vira erro genérico).
@@ -166,11 +166,16 @@ function doPost(e) {
 }
 
 // Só strings simples (e o objeto config de salvarHorario). O "b" residual vem junto e é ignorado.
+// diasSemana (salvarConfigBarbeiro) pode vir como lista: até 8 itens, cada um virando texto curto
+// (8 já basta para a validação recusar lista com mais de 7 dias).
 function copiarParametros(origem) {
   var p = {};
   Object.keys(origem || {}).forEach(function (k) {
     var v = origem[k];
     if (k === 'config' && v && typeof v === 'object') p[k] = v;
+    else if (k === 'diasSemana' && Array.isArray(v)) {
+      p[k] = v.slice(0, 8).map(function (x) { return x !== null && typeof x !== 'object' ? String(x).slice(0, 10) : ''; });
+    }
     else if (v !== null && v !== undefined && typeof v !== 'object') p[k] = String(v).slice(0, 200);
   });
   return p;
@@ -232,6 +237,11 @@ function executar(p) {
         exigirData(p.data);
         exigirHora(p.hora);
         return comTrava(function () { return reagendarDono(p.id, p.data, p.hora); });
+      case 'salvarConfigBarbeiro': { // dias e horários de um barbeiro, editados no painel do dono
+        exigirChaveBot(p);
+        var nova = validarConfigBarbeiro(p);
+        return comTrava(function () { return salvarConfigBarbeiro(p.barbeiroId, nova); });
+      }
 
       // ----- Barbeiro (precisa de login) -----
       case 'login': return login(p.telefone, p.senha);
@@ -368,6 +378,54 @@ function reagendarDono(id, data, hora) {
   salvarLinha('Reservas', 'id', r.id, { data: data, hora: hora, atualizadoEm: carimbo() });
   var nova = buscar('Reservas', 'id', r.id);
   return { ok: true, reserva: agendamentoPublico(nova, nomesDaEquipe()), barbearia: barbearia().nome };
+}
+
+// Limites dos horários editados pelo painel do dono (o servidor local confere os mesmos).
+var LIMITES_CONFIG = { duracaoMin: 5, duracaoMax: 240, intervaloMin: 0, intervaloMax: 60 };
+
+// Inteiro sem sinal vindo do JSON (número ou texto de dígitos). Qualquer outra coisa = NaN.
+function inteiro(v) {
+  return /^\d{1,4}$/.test(String(v)) ? Number(v) : NaN;
+}
+
+// salvarConfigBarbeiro: confere tudo ANTES de pegar a trava. Devolve a config já normalizada.
+function validarConfigBarbeiro(p) {
+  if (!/^[A-Za-z0-9_-]{1,40}$/.test(String(p.barbeiroId || ''))) throw new ErroPublico('Barbeiro não encontrado.');
+  var dias = p.diasSemana;
+  if (typeof dias === 'string') dias = dias === '' ? [] : dias.split(',');
+  if (!Array.isArray(dias) || dias.length === 0) throw new ErroPublico('Marque ao menos um dia.');
+  var vistos = {};
+  var lista = dias.map(function (d) {
+    var n = inteiro(String(d).trim());
+    if (!(n >= 0 && n <= 6) || vistos[n]) throw new ErroPublico('Dias da semana inválidos.');
+    vistos[n] = true;
+    return n;
+  }).sort();
+  var hhmm = /^([01]\d|2[0-3]):[0-5]\d$/;
+  if (!hhmm.test(String(p.inicio))) throw new ErroPublico('Início inválido. Use HH:MM.');
+  if (!hhmm.test(String(p.fim))) throw new ErroPublico('Fim inválido. Use HH:MM.');
+  if (String(p.inicio) >= String(p.fim)) throw new ErroPublico('O fim precisa ser depois do início.');
+  var duracao = inteiro(p.duracao), intervalo = inteiro(p.intervalo);
+  if (!(duracao >= LIMITES_CONFIG.duracaoMin && duracao <= LIMITES_CONFIG.duracaoMax)) {
+    throw new ErroPublico('Duração deve ser de 5 a 240 minutos.');
+  }
+  if (!(intervalo >= LIMITES_CONFIG.intervaloMin && intervalo <= LIMITES_CONFIG.intervaloMax)) {
+    throw new ErroPublico('Intervalo deve ser de 0 a 60 minutos.');
+  }
+  return { diasSemana: lista, inicio: String(p.inicio), fim: String(p.fim), duracao: duracao, intervalo: intervalo };
+}
+
+// Chamada só dentro de comTrava. Só barbeiro desta barbearia (ativo ou não). Agendamentos já
+// existentes não mudam: a config nova vale para as próximas ofertas de horário.
+function salvarConfigBarbeiro(barbeiroId, c) {
+  var br = barbeirosDe(barbearia().id, true).filter(function (x) { return x.id === barbeiroId; })[0];
+  if (!br) throw new ErroPublico('Barbeiro não encontrado.');
+  salvarLinha('Barbeiros', 'id', br.id, {
+    diasSemana: c.diasSemana.join(','), inicio: c.inicio, fim: c.fim,
+    duracao: String(c.duracao), intervalo: String(c.intervalo), atualizadoEm: carimbo()
+  });
+  var salvo = buscar('Barbeiros', 'id', br.id);
+  return { ok: true, barbeiro: { id: salvo.id, nome: salvo.nome, config: configDe(salvo) } };
 }
 
 // ignorarId: na remarcação, a reserva antiga não bloqueia o novo horário.

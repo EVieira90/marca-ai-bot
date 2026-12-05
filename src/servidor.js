@@ -24,6 +24,7 @@ const { MAX_TEXTO } = require('./mensagem');
 const relogio = require('./relogio');
 const Agenda = require('./agenda');
 const { textoAviso, TIPOS: TIPOS_AVISO } = require('./avisos');
+const { validarConfigBarbeiro } = require('./planilha');
 
 const PUBLICO = path.join(config.RAIZ, 'public');
 
@@ -46,10 +47,12 @@ function segredoIgual(recebido, esperado) {
 }
 
 class ErroEntrada extends Error {
-  constructor(mensagem) {
+  /** campo (opcional): qual campo do formulário está errado, para o painel marcar. */
+  constructor(mensagem, campo) {
     super(mensagem);
     this.status = 400;
     this.publico = true;
+    if (campo) this.campo = campo;
   }
 }
 
@@ -337,6 +340,36 @@ function criarServidor({ cfg, conversa, whatsapp, planilha, estado, log, salvarN
     res.json({ ok: true, enviado: !!(r && r.enviado), motivo });
   });
 
+  // ---------- Horários de atendimento (Configuração) ----------
+  // Leitura: a mesma equipe que a conversa usa (cache da loja/contexto; sem ida extra se fresco).
+  app.get('/api/config', async (req, res) => {
+    const r = await planilha.configEquipe();
+    if (!r.ok) return res.status(502).json({ ok: false, erro: 'Não consegui ler os horários da planilha agora.' });
+    res.json({ ok: true, chaveBot: !!cfg.chaveBot, barbeiros: r.barbeiros });
+  });
+
+  // Escrita: tipos e limites conferidos aqui e de novo no Codigo.gs (com a chaveBot, dentro da trava).
+  app.post('/api/config/barbeiro', async (req, res) => {
+    const corpo = req.body || {};
+    const v = validarConfigBarbeiro({
+      barbeiroId: corpo.barbeiroId, diasSemana: corpo.diasSemana, inicio: corpo.inicio,
+      fim: corpo.fim, duracao: corpo.duracao, intervalo: corpo.intervalo,
+    });
+    if (!v.ok) throw new ErroEntrada(v.erro, v.campo);
+    const r = await planilha.salvarConfigBarbeiro(Object.assign({ barbeiroId: v.barbeiroId }, v.config));
+    if (!r.ok) {
+      registrar('[painel] horário do barbeiro', v.barbeiroId, 'não salvo');
+      if (r.semChave) return res.status(502).json({ ok: false, erro: 'CHAVE_BOT vazia no .env: salvar o horário precisa da chave do bot.' });
+      if (r.conexao) return res.status(502).json({ ok: false, erro: r.erro });
+      const falha = { ok: false, erro: r.erro || 'Não consegui salvar o horário.' };
+      if (r.campo) falha.campo = r.campo;
+      return res.status(409).json(falha);
+    }
+    registrar('[painel] horário do barbeiro', r.barbeiro.id, 'atualizado:', 'dias', r.barbeiro.diasSemana.join(','),
+      r.barbeiro.inicio + '-' + r.barbeiro.fim, r.barbeiro.duracao + '/' + r.barbeiro.intervalo, 'min');
+    res.json({ ok: true, barbeiro: r.barbeiro });
+  });
+
   app.post('/api/simular', async (req, res) => {
     const corpo = req.body || {};
     const msg = texto(corpo, 'texto', MAX_TEXTO).trim();
@@ -416,7 +449,11 @@ function criarServidor({ cfg, conversa, whatsapp, planilha, estado, log, salvarN
   // --- 6) Erros: resposta genérica, detalhe só no log (redigido) ---
   // eslint-disable-next-line no-unused-vars
   app.use((err, req, res, next) => {
-    if (err && err.publico) return res.status(err.status).json({ ok: false, erro: err.message });
+    if (err && err.publico) {
+      const corpo = { ok: false, erro: err.message };
+      if (err.campo) corpo.campo = err.campo;
+      return res.status(err.status).json(corpo);
+    }
     if (err && err.type === 'entity.too.large') return res.status(413).json({ ok: false, erro: 'Corpo grande demais.' });
     if (err && err.type === 'entity.parse.failed') return res.status(400).json({ ok: false, erro: 'JSON inválido.' });
     if (err && err.status >= 400 && err.status < 500) return res.status(err.status).json({ ok: false, erro: 'Pedido inválido.' });
