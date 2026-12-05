@@ -135,3 +135,22 @@ button.primario.cheio { background: var(--gold); color: #17130a; font-weight: 60
 button.perigo { border-color: var(--err); color: #f08a83; }
 button.perigo.cheio { background: #b93a33; border-color: #b93a33; color: #fff; font-weight: 600; }
 button.cheio:disabled { background: #2a2a33; border-color: var(--line); color: var(--muted); opacity: 1; }
+/* Configuração › Horários de atendimento: campos compactos, mesmo padrão das janelas. */
+.hr-nota { margin: 0 0 12px; padding: 6px 10px; border-left: 3px solid var(--warn); background: #211c12; border-radius: 6px;
+  color: var(--warn); font-size: .85rem; }
+.horario form { margin: 0; }
+.hr-campo { min-width: 0; margin: 0 0 10px; }
+.horario select, .horario input[type="time"], .horario input[type="number"] { width: 100%; padding: 6px 10px; }
+.horario select { font: inherit; color: var(--ink); background: #1c1c23; border: 1px solid var(--line); border-radius: 10px; }
+.hr-dias { border: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.hr-dias legend { padding: 0; }
+.hr-dias label { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border: 1px solid var(--line);
+  border-radius: 999px; font-size: .85rem; cursor: pointer; }
+.hr-dias label:has(input:checked) { border-color: var(--gold); color: var(--gold); background: #2a2416; }
+.hr-dias input { margin: 0; accent-color: var(--gold); }
+.hr-dias .hr-erro { flex-basis: 100%; }
+.hr-grade { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0 10px; }
+@media (max-width: 560px) { .hr-grade { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.hr-erro { margin: 4px 0 0; color: var(--err); font-size: .8rem; }
+.horario [aria-invalid="true"] { border-color: var(--err); }
+.horario .previa { margin-top: 0; }

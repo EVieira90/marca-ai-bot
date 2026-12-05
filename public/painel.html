@@ -122,6 +122,60 @@
         <ul class="lista" id="pausadas"><li>Nenhuma conversa pausada.</li></ul>
       </section>
 
+      <section class="card horario" id="cardHorario" aria-labelledby="hrTitulo">
+        <h2 id="hrTitulo">Horários de atendimento</h2>
+        <p class="sub">Dias e horas em que o bot oferece vagas aos clientes.</p>
+        <p class="hr-nota">Mudar o horário não move agendamentos já existentes.</p>
+        <p class="pop-msg" id="hrCarregando" aria-live="polite">Carregando…</p>
+        <form id="formHorario" novalidate hidden>
+          <div class="hr-campo" id="hrLinhaBarbeiro" hidden>
+            <label class="pop-rotulo" for="hrBarbeiro">Barbeiro</label>
+            <select id="hrBarbeiro"></select>
+            <p class="hr-erro" id="hrErro-barbeiroId" hidden></p>
+          </div>
+          <fieldset class="hr-campo hr-dias" aria-describedby="hrErro-diasSemana">
+            <legend class="pop-rotulo">Dias da semana</legend>
+            <label><input type="checkbox" name="hrDia" value="1"> Segunda</label>
+            <label><input type="checkbox" name="hrDia" value="2"> Terça</label>
+            <label><input type="checkbox" name="hrDia" value="3"> Quarta</label>
+            <label><input type="checkbox" name="hrDia" value="4"> Quinta</label>
+            <label><input type="checkbox" name="hrDia" value="5"> Sexta</label>
+            <label><input type="checkbox" name="hrDia" value="6"> Sábado</label>
+            <label><input type="checkbox" name="hrDia" value="0"> Domingo</label>
+            <p class="hr-erro" id="hrErro-diasSemana" hidden></p>
+          </fieldset>
+          <div class="hr-grade">
+            <div class="hr-campo">
+              <label class="pop-rotulo" for="hrInicio">Início</label>
+              <input id="hrInicio" type="time" required aria-describedby="hrErro-inicio">
+              <p class="hr-erro" id="hrErro-inicio" hidden></p>
+            </div>
+            <div class="hr-campo">
+              <label class="pop-rotulo" for="hrFim">Fim</label>
+              <input id="hrFim" type="time" required aria-describedby="hrErro-fim">
+              <p class="hr-erro" id="hrErro-fim" hidden></p>
+            </div>
+            <div class="hr-campo">
+              <label class="pop-rotulo" for="hrDuracao">Duração (min)</label>
+              <input id="hrDuracao" type="number" inputmode="numeric" min="5" max="240" step="1" required aria-describedby="hrErro-duracao">
+              <p class="hr-erro" id="hrErro-duracao" hidden></p>
+            </div>
+            <div class="hr-campo">
+              <label class="pop-rotulo" for="hrIntervalo">Intervalo (min)</label>
+              <input id="hrIntervalo" type="number" inputmode="numeric" min="0" max="60" step="1" required aria-describedby="hrErro-intervalo">
+              <p class="hr-erro" id="hrErro-intervalo" hidden></p>
+            </div>
+          </div>
+          <p class="pop-rotulo">Prévia</p>
+          <p class="previa" id="hrPrevia" aria-live="polite"></p>
+          <hr class="pop-sep">
+          <p class="pop-msg" id="hrMsg" aria-live="polite"></p>
+          <div class="pop-acoes">
+            <button type="submit" class="primario cheio" id="hrSalvar">Salvar</button>
+          </div>
+        </form>
+      </section>
+
       <section class="card">
         <h2>Planilha</h2>
         <p class="sub">Google Sheets via Apps Script (diagnóstico guardado por 60 s)</p>
