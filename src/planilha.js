@@ -38,7 +38,8 @@ const ESCRITAS = {
   remarcar: ['id', 'barbeiro', 'data', 'hora', 'apelido', 'telefone', 'origem'],
   cancelarCliente: ['id', 'telefone'],
 };
-const PRECISA_CHAVE = new Set(['contexto', 'minhasReservas', 'agendamentos', 'remarcar', 'cancelarCliente', 'cancelarDono', 'reagendarDono']);
+const PRECISA_CHAVE = new Set(['contexto', 'minhasReservas', 'agendamentos', 'remarcar', 'cancelarCliente', 'cancelarDono', 'reagendarDono',
+  'salvarConfigBarbeiro']);
 
 /** Recusas do Codigo.gs às ações do dono que podem aparecer no painel como estão. */
 const ERROS_DONO = new Set([
@@ -54,6 +55,46 @@ const ERROS_DONO = new Set([
   'Horário inválido.',
 ]);
 const ID_RESERVA = /^[A-Za-z0-9_-]{1,40}$/;
+
+/**
+ * Horários de um barbeiro editados pelo painel do dono. Mesmos limites e mesmas mensagens
+ * do Codigo.gs (validarConfigBarbeiro). Cada recusa diz o campo, para o painel marcar.
+ */
+const LIMITES_CONFIG = Object.freeze({ duracaoMin: 5, duracaoMax: 240, intervaloMin: 0, intervaloMax: 60 });
+const ERROS_CONFIG = Object.freeze({
+  'Barbeiro não encontrado.': 'barbeiroId',
+  'Barbeiro inválido.': 'barbeiroId',
+  'Marque ao menos um dia.': 'diasSemana',
+  'Dias da semana inválidos.': 'diasSemana',
+  'Início inválido. Use HH:MM.': 'inicio',
+  'Fim inválido. Use HH:MM.': 'fim',
+  'O fim precisa ser depois do início.': 'fim',
+  'Duração deve ser de 5 a 240 minutos.': 'duracao',
+  'Intervalo deve ser de 0 a 60 minutos.': 'intervalo',
+});
+
+/** { ok:true, config } ou { ok:false, campo, erro }. Tipos estritos: números são number, horas são "HH:MM". */
+function validarConfigBarbeiro(c) {
+  const falha = (erro) => ({ ok: false, campo: ERROS_CONFIG[erro], erro });
+  if (!c || typeof c !== 'object') return falha('Barbeiro inválido.');
+  if (typeof c.barbeiroId !== 'string' || !ID_RESERVA.test(c.barbeiroId)) return falha('Barbeiro inválido.');
+  const dias = c.diasSemana;
+  if (!Array.isArray(dias) || dias.length === 0) return falha(Array.isArray(dias) ? 'Marque ao menos um dia.' : 'Dias da semana inválidos.');
+  if (dias.length > 7 || !dias.every((d) => Number.isInteger(d) && d >= 0 && d <= 6) || new Set(dias).size !== dias.length) {
+    return falha('Dias da semana inválidos.');
+  }
+  if (typeof c.inicio !== 'string' || !HHMM.test(c.inicio)) return falha('Início inválido. Use HH:MM.');
+  if (typeof c.fim !== 'string' || !HHMM.test(c.fim)) return falha('Fim inválido. Use HH:MM.');
+  if (c.inicio >= c.fim) return falha('O fim precisa ser depois do início.');
+  const L = LIMITES_CONFIG;
+  if (!Number.isInteger(c.duracao) || c.duracao < L.duracaoMin || c.duracao > L.duracaoMax) return falha('Duração deve ser de 5 a 240 minutos.');
+  if (!Number.isInteger(c.intervalo) || c.intervalo < L.intervaloMin || c.intervalo > L.intervaloMax) return falha('Intervalo deve ser de 0 a 60 minutos.');
+  return {
+    ok: true,
+    barbeiroId: c.barbeiroId,
+    config: { diasSemana: dias.slice().sort((a, b) => a - b), inicio: c.inicio, fim: c.fim, duracao: c.duracao, intervalo: c.intervalo },
+  };
+}
 const STATUS_AGENDA = new Set(['confirmado', 'cancelado', 'todos']);
 const CACHE_AGENDA_MS = 60000;
 const MAX_AGENDAMENTOS = 500;
@@ -181,6 +222,7 @@ class Planilha {
     this._agenda = new Map(); // "de|ate|status" -> { em, dados }
     this._agendaEmVoo = new Map(); // mesma chave -> Promise (duas abas pedindo junto = uma chamada)
     this._geracaoAgenda = 0; // muda a cada escrita do dono: leitura que começou antes não entra no cache
+    this._geracaoLoja = 0; // idem para a loja (equipe + horários): config salva não é sobrescrita por leitura velha
   }
 
   /** "contexto" (uma chamada) ou "compatibilidade" (planilha antiga: duas em paralelo). */
@@ -236,8 +278,9 @@ class Planilha {
   async loja(opcoes = {}) {
     const agoraMs = Date.now();
     if (!opcoes.forcar && this._lojaFresca(agoraMs)) return this._cache.dados;
+    const geracao = this._geracaoLoja;
     const res = await this.chamar('barbearia');
-    if (res.ok) return this._guardarLoja(res, agoraMs);
+    if (res.ok) return this._guardarLoja(res, agoraMs, geracao);
     return this._lojaFalhou(res, agoraMs);
   }
 
@@ -245,10 +288,11 @@ class Planilha {
     return !!this._cache && agoraMs - this._cache.em < this.cacheMs;
   }
 
-  _guardarLoja(res, agoraMs) {
+  /** geracao: a da hora em que a leitura saiu. Se a loja foi invalidada no meio, não guarda (dado velho). */
+  _guardarLoja(res, agoraMs, geracao) {
     const dados = validarLoja(res);
     if (!dados.barbeiros.length) return { ok: false, erro: 'Nenhum barbeiro ativo na planilha.' };
-    this._cache = { em: agoraMs, dados };
+    if (geracao === undefined || geracao === this._geracaoLoja) this._cache = { em: agoraMs, dados };
     return dados;
   }
 
@@ -356,9 +400,10 @@ class Planilha {
     }
 
     if (!this._semContextoDesde) {
+      const geracao = this._geracaoLoja;
       const res = await this.chamar('contexto', { telefone });
       if (res.ok) {
-        const loja = this._guardarLoja(res, agoraMs);
+        const loja = this._guardarLoja(res, agoraMs, geracao);
         const reservas = validarReservas(res.reservas);
         this._guardarReservas(telefone, reservas, agoraMs);
         return { loja, minhas: { ok: true, reservas }, chamadas: 1, modo: 'contexto' };
@@ -500,6 +545,7 @@ class Planilha {
   /** Agenda, loja (horários ocupados) e reservas dos clientes: tudo pode ter mudado. */
   _invalidarAgenda() {
     this._geracaoAgenda++;
+    this._geracaoLoja++;
     this._agenda.clear();
     this._agendaEmVoo.clear();
     this._cache = null;
@@ -518,6 +564,53 @@ class Planilha {
     if (!ISO.test(String(data))) return { ok: false, erro: 'Data inválida.' };
     if (!HHMM.test(String(hora))) return { ok: false, erro: 'Horário inválido.' };
     return this._escritaDono('reagendarDono', { id, data, hora });
+  }
+
+  /**
+   * Config (dias e horários) de cada barbeiro ativo, para o painel. Vem da mesma leitura que a
+   * conversa usa (contexto/barbearia): com cache fresco, nenhuma ida ao Apps Script.
+   */
+  async configEquipe() {
+    const loja = await this.loja();
+    if (!loja.ok) return { ok: false, conexao: !!loja.conexao, erro: 'Não consegui ler a equipe da planilha.' };
+    return {
+      ok: true,
+      barbeiros: loja.barbeiros.map((b) => Object.assign({ id: b.id, nome: b.nome }, b.config)),
+    };
+  }
+
+  /**
+   * O dono muda dias/horários de um barbeiro pelo painel. Uma tentativa (escrita), com a chave.
+   * Depois de gravar — ou sem saber se gravou (timeout) — a loja e o contexto em cache são
+   * descartados: a próxima mensagem de cliente já monta a agenda com os horários novos.
+   * Agendamentos já marcados não mudam.
+   */
+  async salvarConfigBarbeiro(dados) {
+    const v = validarConfigBarbeiro(dados);
+    if (!v.ok) return v;
+    if (!this.chave) return { ok: false, semChave: true, erro: 'CHAVE_BOT vazia no .env.' };
+    const res = await this.chamar('salvarConfigBarbeiro', Object.assign({ barbeiroId: v.barbeiroId }, v.config));
+    this._invalidarLoja();
+    if (!res.ok) {
+      if (res.conexao) return { ok: false, conexao: true, erro: 'A planilha não respondeu. Atualize a página para conferir se o horário foi salvo.' };
+      const campo = ERROS_CONFIG[res.erro];
+      if (!campo) {
+        this.log('[planilha] salvarConfigBarbeiro recusado pela planilha (detalhe interno omitido)');
+        return { ok: false, erro: 'A planilha recusou o pedido.' };
+      }
+      return { ok: false, campo, erro: res.erro };
+    }
+    const b = res.barbeiro && typeof res.barbeiro === 'object' ? res.barbeiro : null;
+    const loja = b && validarLoja({ barbeiros: [b] }).barbeiros[0];
+    if (!loja || loja.id !== v.barbeiroId) return { ok: false, erro: 'A planilha respondeu algo inesperado. Atualize a página.' };
+    return { ok: true, barbeiro: Object.assign({ id: loja.id, nome: loja.nome }, loja.config) };
+  }
+
+  /** Equipe/horários e o contexto da conversa (loja + reservas) voltam a ser lidos da planilha. */
+  _invalidarLoja() {
+    this._geracaoLoja++;
+    this._cache = null;
+    this._reservas.clear();
   }
 
   /**
@@ -559,4 +652,7 @@ class Planilha {
   }
 }
 
-module.exports = { Planilha, ERROS_PUBLICOS, ERROS_DONO, ERRO_GENERICO, validarLoja, validarAgendamentos, CACHE_AGENDA_MS };
+module.exports = {
+  Planilha, ERROS_PUBLICOS, ERROS_DONO, ERRO_GENERICO, validarLoja, validarAgendamentos, CACHE_AGENDA_MS,
+  validarConfigBarbeiro, LIMITES_CONFIG, ERROS_CONFIG,
+};

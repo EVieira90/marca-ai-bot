@@ -179,6 +179,7 @@
     $('abaAgenda').setAttribute('aria-current', config ? 'false' : 'page');
     $('abaConfig').setAttribute('aria-current', config ? 'page' : 'false');
     if (!config) carregarAgenda(false);
+    else if (!carregouHr) carregarHorarios();
   }
   document.querySelectorAll('.aba').forEach((b) => {
     b.onclick = () => {
@@ -673,6 +674,176 @@
 
   setInterval(() => { if (!document.hidden && !$('telaAgenda').hidden) carregarAgenda(false); }, 60000);
 
+  // --- Configuração › Horários de atendimento ---
+  // Tudo por textContent. Prévia e validação rodam a cada tecla; o servidor e o Codigo.gs
+  // validam de novo (mesmos limites e mensagens) e respondem com o campo errado.
+
+  // <horario> Funções puras (o teste roda este trecho isolado).
+  const NOMES_DIA_HR = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'];
+  const ORDEM_HR = [1, 2, 3, 4, 5, 6, 0]; // semana começando na segunda, como na barbearia
+  const HHMM_HR = /^([01]\d|2[0-3]):[0-5]\d$/;
+  const minutosHr = (h) => Number(h.slice(0, 2)) * 60 + Number(h.slice(3, 5));
+
+  /** [2,3,4,5,6] → "Terça a sábado"; [1,3,5] → "Segunda, quarta e sexta"; 7 dias → "Todos os dias". */
+  function descreverDias(dias) {
+    const marcados = ORDEM_HR.filter((d) => dias.indexOf(d) !== -1);
+    if (marcados.length === 7) return 'Todos os dias';
+    const partes = [];
+    let i = 0;
+    while (i < marcados.length) {
+      let j = i;
+      while (j + 1 < marcados.length && ORDEM_HR.indexOf(marcados[j + 1]) === ORDEM_HR.indexOf(marcados[j]) + 1) j++;
+      if (j - i >= 2) partes.push(NOMES_DIA_HR[marcados[i]] + ' a ' + NOMES_DIA_HR[marcados[j]]);
+      else for (let k = i; k <= j; k++) partes.push(NOMES_DIA_HR[marcados[k]]);
+      i = j + 1;
+    }
+    const texto = partes.length > 1 ? partes.slice(0, -1).join(', ') + ' e ' + partes[partes.length - 1] : partes[0] || '';
+    return texto.charAt(0).toUpperCase() + texto.slice(1);
+  }
+
+  /** Mesma conta de Agenda.gerarHorarios: um corte cabe se termina até o fim. */
+  function vagasPorDia(c) {
+    const inicio = minutosHr(c.inicio), fim = minutosHr(c.fim);
+    let n = 0;
+    for (let t = inicio; t + c.duracao <= fim; t += c.duracao + c.intervalo) n++;
+    return n;
+  }
+
+  /** null se está tudo certo; senão { campo, erro } com a mesma mensagem do servidor. */
+  function validarHorario(c) {
+    if (!c.diasSemana.length) return { campo: 'diasSemana', erro: 'Marque ao menos um dia.' };
+    if (!HHMM_HR.test(c.inicio)) return { campo: 'inicio', erro: 'Início inválido. Use HH:MM.' };
+    if (!HHMM_HR.test(c.fim)) return { campo: 'fim', erro: 'Fim inválido. Use HH:MM.' };
+    if (c.inicio >= c.fim) return { campo: 'fim', erro: 'O fim precisa ser depois do início.' };
+    if (!Number.isInteger(c.duracao) || c.duracao < 5 || c.duracao > 240) return { campo: 'duracao', erro: 'Duração deve ser de 5 a 240 minutos.' };
+    if (!Number.isInteger(c.intervalo) || c.intervalo < 0 || c.intervalo > 60) return { campo: 'intervalo', erro: 'Intervalo deve ser de 0 a 60 minutos.' };
+    return null;
+  }
+
+  /** "Terça a sábado, das 09:00 às 18:00, cortes de 30 min, sem intervalo. 18 vagas por dia." */
+  function previaHorario(c) {
+    const erro = validarHorario(c);
+    if (erro) return erro.erro;
+    const vagas = vagasPorDia(c);
+    return descreverDias(c.diasSemana) + ', das ' + c.inicio + ' às ' + c.fim + ', cortes de ' + c.duracao + ' min, ' +
+      (c.intervalo ? 'intervalo de ' + c.intervalo + ' min' : 'sem intervalo') + '. ' +
+      (vagas === 0 ? 'Nenhuma vaga por dia: o corte não cabe entre o início e o fim.' : vagas === 1 ? '1 vaga por dia.' : vagas + ' vagas por dia.');
+  }
+  // </horario>
+
+  const CAMPOS_HR = ['barbeiroId', 'diasSemana', 'inicio', 'fim', 'duracao', 'intervalo'];
+  const ENTRADA_HR = { barbeiroId: 'hrBarbeiro', inicio: 'hrInicio', fim: 'hrFim', duracao: 'hrDuracao', intervalo: 'hrIntervalo' };
+  const caixasDia = () => Array.from(document.querySelectorAll('input[name="hrDia"]'));
+  let equipeHr = [];
+  let carregouHr = false;
+  let salvandoHr = false;
+
+  /** Número inteiro do campo, ou NaN (vazio, decimal ou texto). */
+  function inteiroCampo(id) {
+    const t = $(id).value.trim();
+    return /^\d{1,4}$/.test(t) ? Number(t) : NaN;
+  }
+
+  function lerHorario() {
+    return {
+      barbeiroId: $('hrBarbeiro').value,
+      diasSemana: caixasDia().filter((c) => c.checked).map((c) => Number(c.value)),
+      inicio: $('hrInicio').value,
+      fim: $('hrFim').value,
+      duracao: inteiroCampo('hrDuracao'),
+      intervalo: inteiroCampo('hrIntervalo'),
+    };
+  }
+
+  /** Mostra (ou limpa, com erro vazio) a mensagem embaixo de um campo. */
+  function erroCampoHr(campo, erro) {
+    const p = $('hrErro-' + campo);
+    if (p) { p.textContent = erro || ''; p.hidden = !erro; }
+    const entrada = ENTRADA_HR[campo] ? $(ENTRADA_HR[campo]) : null;
+    if (entrada) entrada.setAttribute('aria-invalid', erro ? 'true' : 'false');
+  }
+
+  function limparErrosHr() {
+    CAMPOS_HR.forEach((c) => erroCampoHr(c, ''));
+  }
+
+  function atualizarPreviaHr() {
+    const c = lerHorario();
+    const erro = validarHorario(c);
+    $('hrPrevia').textContent = previaHorario(c);
+    $('hrPrevia').className = 'previa' + (erro ? ' vazia' : '');
+    $('hrSalvar').disabled = salvandoHr || !c.barbeiroId;
+  }
+
+  function preencherHorario(id) {
+    const b = equipeHr.find((x) => x.id === id) || equipeHr[0];
+    if (!b) return;
+    $('hrBarbeiro').value = b.id;
+    caixasDia().forEach((cx) => { cx.checked = b.diasSemana.indexOf(Number(cx.value)) !== -1; });
+    $('hrInicio').value = b.inicio;
+    $('hrFim').value = b.fim;
+    $('hrDuracao').value = String(b.duracao);
+    $('hrIntervalo').value = String(b.intervalo);
+    limparErrosHr();
+    msgPop($('hrMsg'), '');
+    atualizarPreviaHr();
+  }
+
+  async function carregarHorarios() {
+    msgPop($('hrCarregando'), 'Carregando…');
+    let r = null;
+    try { r = await api('GET', '/api/config'); } catch (e) { r = null; }
+    if (!r || !r.ok || !Array.isArray(r.barbeiros) || !r.barbeiros.length) {
+      msgPop($('hrCarregando'), (r && r.erro) || 'Não consegui ler os horários agora.', 'falha');
+      return;
+    }
+    carregouHr = true;
+    const atual = $('hrBarbeiro').value;
+    equipeHr = r.barbeiros.filter((b) => b && typeof b.id === 'string' && Array.isArray(b.diasSemana));
+    const sel = $('hrBarbeiro');
+    sel.textContent = '';
+    equipeHr.forEach((b) => {
+      const o = el('option', '', String(b.nome || b.id));
+      o.value = b.id;
+      sel.appendChild(o);
+    });
+    $('hrLinhaBarbeiro').hidden = equipeHr.length < 2; // um barbeiro só: sem seletor
+    msgPop($('hrCarregando'), '');
+    $('hrCarregando').hidden = true;
+    $('formHorario').hidden = false;
+    preencherHorario(atual);
+  }
+
+  $('hrBarbeiro').onchange = () => preencherHorario($('hrBarbeiro').value);
+  $('formHorario').addEventListener('input', () => {
+    limparErrosHr();
+    msgPop($('hrMsg'), '');
+    atualizarPreviaHr();
+  });
+  $('formHorario').onsubmit = async (e) => {
+    e.preventDefault();
+    if (salvandoHr) return;
+    const c = lerHorario();
+    const erro = validarHorario(c);
+    limparErrosHr();
+    if (erro) { erroCampoHr(erro.campo, erro.erro); msgPop($('hrMsg'), 'Confira o campo marcado.', 'falha'); return; }
+    salvandoHr = true;
+    atualizarPreviaHr();
+    msgPop($('hrMsg'), 'Salvando…');
+    let r = null;
+    try { r = await api('POST', '/api/config/barbeiro', c); } catch (err) { r = null; }
+    salvandoHr = false;
+    if (r && r.ok && r.barbeiro) {
+      equipeHr = equipeHr.map((b) => (b.id === r.barbeiro.id ? r.barbeiro : b));
+      preencherHorario(r.barbeiro.id);
+      msgPop($('hrMsg'), 'Horário salvo. As próximas conversas já usam esses horários.', 'certo');
+      return;
+    }
+    if (r && r.campo && CAMPOS_HR.indexOf(r.campo) !== -1) erroCampoHr(r.campo, r.erro);
+    msgPop($('hrMsg'), (r && r.erro) || 'Não consegui salvar. Tente de novo.', 'falha');
+    atualizarPreviaHr();
+  };
+
   async function acao(botao, url, corpo, pergunta) {
     if (pergunta && !confirm(pergunta)) return;
     botao.disabled = true;
@@ -702,6 +873,7 @@
     $('token').value = '';
     atualizar();
     if (!$('telaAgenda').hidden) carregarAgenda(false);
+    else if (!carregouHr) carregarHorarios();
   };
 
   // --- simulador ---

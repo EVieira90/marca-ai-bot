@@ -12,7 +12,8 @@ const http = require('http');
 const crypto = require('crypto');
 const Agenda = require('../src/agenda');
 
-const ACOES_DO_BOT = new Set(['contexto', 'minhasReservas', 'agendamentos', 'remarcar', 'cancelarCliente', 'cancelarDono', 'reagendarDono']);
+const ACOES_DO_BOT = new Set(['contexto', 'minhasReservas', 'agendamentos', 'remarcar', 'cancelarCliente', 'cancelarDono', 'reagendarDono',
+  'salvarConfigBarbeiro']);
 
 function chaveIgual(recebida, esperada) {
   const a = crypto.createHash('sha256').update(String(recebida || '')).digest();
@@ -92,6 +93,13 @@ function criarPlanilhaFalsa(opcoes = {}) {
       }
       return { ok: true, barbearia: dados.barbearia.nome, reserva: { id: r.id, data: r.data, hora: r.hora, apelido: r.apelido, telefone: r.telefone,
         barbeiro: nomes[r.barbeiroId] || '', barbeiroId: r.barbeiroId, origem: r.origem || '', status: r.status === 'cancelado' ? 'cancelado' : 'confirmado', criadoEm: r.criadoEm || '' } };
+    }
+    if (p.acao === 'salvarConfigBarbeiro') {
+      // Validação completa fica no Codigo.gs (testado à parte); aqui só grava o que o cliente HTTP mandou.
+      const b = dados.barbeiros.find((x) => x.id === p.barbeiroId);
+      if (!b) return { ok: false, erro: 'Barbeiro não encontrado.' };
+      b.config = { diasSemana: p.diasSemana.map(Number), inicio: p.inicio, fim: p.fim, duracao: Number(p.duracao), intervalo: Number(p.intervalo) };
+      return { ok: true, barbeiro: { id: b.id, nome: b.nome, config: b.config } };
     }
     if (p.acao === 'agendamentos') {
       const status = p.status || 'confirmado';
