@@ -14,6 +14,9 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
+// Lê um arquivo-fonte com fim de linha LF, mesmo em checkout Windows (core.autocrlf=true deixa CRLF).
+const lerFonte = (arquivo) => fs.readFileSync(arquivo, 'utf8').replace(/\r\n/g, '\n');
+
 const { criarPlanilhaPronta } = require('./apps-script-falso');
 const { criarPlanilhaFalsa } = require('./planilha-falsa');
 const { Planilha } = require('../src/planilha');
@@ -548,7 +551,7 @@ describe('texto do aviso', () => {
     }
     assert.match(esperado, /sexta, 04\/12 às 23:30/);
     assert.equal(Agenda.descreverData('2026-12-04'), 'Sexta, 04/12');
-    const fonte = fs.readFileSync(path.join(__dirname, '..', 'src', 'avisos.js'), 'utf8');
+    const fonte = lerFonte(path.join(__dirname, '..', 'src', 'avisos.js'));
     assert.doesNotMatch(fonte, /toISOString|getUTC|new Date\(\)/);
   });
 });
@@ -597,9 +600,9 @@ describe('WhatsApp.enviarAviso', () => {
 // ---------------------------------------------------------------------------
 describe('painel: botões e popup', () => {
   const pub = path.join(__dirname, '..', 'public');
-  const html = fs.readFileSync(path.join(pub, 'painel.html'), 'utf8');
-  const js = fs.readFileSync(path.join(pub, 'painel.js'), 'utf8');
-  const css = fs.readFileSync(path.join(pub, 'painel.css'), 'utf8');
+  const html = lerFonte(path.join(pub, 'painel.html'));
+  const js = lerFonte(path.join(pub, 'painel.js'));
+  const css = lerFonte(path.join(pub, 'painel.css'));
   const popupJs = js.slice(js.indexOf('// --- popup: editar / cancelar'), js.indexOf('async function acao('));
 
   test('popup não monta HTML com dado externo: só el()/textContent', () => {

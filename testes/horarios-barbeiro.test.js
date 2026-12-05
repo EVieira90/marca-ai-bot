@@ -15,6 +15,9 @@ const os = require('os');
 const path = require('path');
 const vm = require('vm');
 
+// Lê um arquivo-fonte com fim de linha LF, mesmo em checkout Windows (core.autocrlf=true deixa CRLF).
+const lerFonte = (arquivo) => fs.readFileSync(arquivo, 'utf8').replace(/\r\n/g, '\n');
+
 const { criarPlanilhaPronta } = require('./apps-script-falso');
 const { criarPlanilhaFalsa, CONFIG_ZE } = require('./planilha-falsa');
 const { Planilha, validarConfigBarbeiro, ERROS_CONFIG, LIMITES_CONFIG } = require('../src/planilha');
@@ -141,14 +144,14 @@ describe('Codigo.gs: salvarConfigBarbeiro', () => {
     const r = gs.post({ acao: 'salvarHorario', token: 'qualquer', config: { diasSemana: [1], inicio: '10:00', fim: '11:00', duracao: 30, intervalo: 0 } });
     assert.deepEqual(r, { ok: false, erro: 'SESSAO_EXPIRADA' });
     assert.equal(linha(gs, 'br1').inicio, '08:00');
-    const fonte = fs.readFileSync(path.join(__dirname, '..', 'planilha', 'Codigo.gs'), 'utf8');
+    const fonte = lerFonte(path.join(__dirname, '..', 'planilha', 'Codigo.gs'));
     assert.match(fonte, /case 'salvarHorario': \{\n\s+var eu = sessao\(p\.token\);/);
   });
 
   test('mesmos limites e mensagens no Codigo.gs e no servidor', () => {
     const gs = montar();
     assert.deepEqual({ ...gs.ctx.LIMITES_CONFIG }, { ...LIMITES_CONFIG });
-    const fonte = fs.readFileSync(path.join(__dirname, '..', 'planilha', 'Codigo.gs'), 'utf8');
+    const fonte = lerFonte(path.join(__dirname, '..', 'planilha', 'Codigo.gs'));
     for (const msg of Object.keys(ERROS_CONFIG).filter((m) => m !== 'Barbeiro inválido.')) assert.ok(fonte.includes("'" + msg + "'"), msg);
   });
 });
@@ -494,8 +497,8 @@ describe('rotas: GET /api/config e POST /api/config/barbeiro', () => {
 // ---------------------------------------------------------------------------
 describe('painel: card Horários de atendimento', () => {
   const pub = path.join(__dirname, '..', 'public');
-  const html = fs.readFileSync(path.join(pub, 'painel.html'), 'utf8');
-  const js = fs.readFileSync(path.join(pub, 'painel.js'), 'utf8');
+  const html = lerFonte(path.join(pub, 'painel.html'));
+  const js = lerFonte(path.join(pub, 'painel.js'));
   const card = html.slice(html.indexOf('<section class="card horario"'), html.indexOf('</section>', html.indexOf('<section class="card horario"')));
   const blocoJs = js.slice(js.indexOf('// --- Configuração › Horários de atendimento'), js.indexOf('async function acao('));
   const puro = js.slice(js.indexOf('// <horario>'), js.indexOf('// </horario>'));
