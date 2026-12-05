@@ -21,6 +21,8 @@
   var MAX_DIAS = 6;
   var SIM = /^(1|s|sim|quero|claro|pode|pode ser|bora|ok|isso|confirmo|confirmar|com certeza|por favor)\b/;
   var NAO = /^(n|nao|agora nao|depois|deixa|nao quero|nao obrigado)\b/;
+  // Mesma frase da trava do reservar() no Codigo.gs (um agendamento ativo por cliente).
+  var JA_TEM_HORARIO = 'Você já tem um horário marcado. Para trocar, é só remarcar.';
 
   // ---------- Utilidades de texto ----------
   function normalizar(t) {
@@ -84,19 +86,20 @@
     return loja.barbeiros.filter(function (b) { return !estado.barbeiroId || estado.barbeiroId === 'qualquer' || b.id === estado.barbeiroId; });
   }
 
-  // Ocupados, ignorando a reserva que está sendo remarcada.
-  function ocupados(loja, estado) {
-    return loja.ocupados.filter(function (o) {
-      var r = estado.reservaAlvo;
-      return !(r && o.barbeiroId === r.barbeiroId && o.data === r.data && o.hora === r.hora);
-    });
+  // Horários livres de um dia. Na remarcação o horário atual do cliente continua
+  // contando como ocupado: oferecer o mesmo horário não troca nada.
+  function livresNoDia(loja, estado, data, agora) {
+    return Object.keys(Agenda.livresPorBarbeiro(equipe(loja, estado), loja.ocupados, data, agora));
   }
 
   function diasComHorario(loja, estado, agora) {
-    var eq = equipe(loja, estado), oc = ocupados(loja, estado);
-    return Agenda.proximosDiasVarios(eq, 14, agora).filter(function (d) {
-      return Object.keys(Agenda.livresPorBarbeiro(eq, oc, d, agora)).length > 0;
+    return Agenda.proximosDiasVarios(equipe(loja, estado), 14, agora).filter(function (d) {
+      return livresNoDia(loja, estado, d, agora).length > 0;
     }).slice(0, MAX_DIAS);
+  }
+
+  function esquecerTroca(estado) {
+    estado.acao = null; estado.modo = null; estado.reservaAlvo = null; estado.barbeiroId = null;
   }
 
   // Algum barbeiro está no horário de atendimento agora?
@@ -120,8 +123,9 @@
       var com = loja.barbeiros.length > 1 ? ' com ' + r.barbeiro : '';
       var txt = minhas.length === 1 ? 'Você tem um horário marcado: ' + quando(r) + com + '.'
                                     : 'Você tem ' + minhas.length + ' horários marcados. O próximo é ' + quando(r) + com + '.';
-      estado.opcoes = ['agendar', 'remarcar', 'cancelar'];
-      msgs.push(pergunta(txt + '\nO que você quer fazer?', ['Agendar outro horário', 'Remarcar', 'Cancelar']));
+      // Um agendamento ativo por cliente: aqui só se troca ou cancela, nunca se cria outro.
+      estado.opcoes = ['remarcarDia', 'remarcarHora', 'cancelar'];
+      msgs.push(pergunta(txt, ['Remarcar para outro dia', 'Remarcar só o horário (mesmo dia)', 'Cancelar']));
       return msgs;
     }
     if (!temHorario) {
@@ -149,7 +153,12 @@
       return [pergunta('Qual dia fica bom?', dias.map(rotuloDia), true)];
     }
     if (etapa === 'hora') {
-      var livres = Object.keys(Agenda.livresPorBarbeiro(equipe(loja, estado), ocupados(loja, estado), estado.data, agora));
+      var livres = livresNoDia(loja, estado, estado.data, agora);
+      if (!livres.length && estado.modo === 'hora') {
+        var dia = rotuloDia(estado.data);
+        esquecerTroca(estado);
+        return menu(estado, loja, ctx, 'Não há outro horário livre nesse dia (' + dia + '). 😕');
+      }
       if (!livres.length) return ['Esse dia acabou de lotar.'].concat(perguntar('dia', estado, loja, ctx));
       estado.opcoes = livres;
       return [pergunta(rotuloDia(estado.data) + '. Qual horário?', livres, true)];
@@ -169,8 +178,10 @@
         com = ' com ' + loja.barbeiros.filter(function (b) { return b.id === estado.barbeiroId; })[0].nome;
       }
       var novo = quando({ data: estado.data, hora: estado.hora });
-      var txt = estado.reservaAlvo ? 'Trocando ' + quando(estado.reservaAlvo) + ' por ' + novo + com + '.'
-                                   : 'Confirmando: ' + novo + com + ', para ' + estado.apelido + '.';
+      var alvo = estado.reservaAlvo;
+      var txt = !alvo ? 'Confirmando: ' + novo + com + ', para ' + estado.apelido + '.'
+              : alvo.data === estado.data ? 'Trocando o horário de ' + rotuloDia(alvo.data) + ': *' + alvo.hora + '* por *' + estado.hora + '*' + com + '.'
+              : 'Trocando ' + quando(alvo) + ' por ' + novo + com + '.';
       return [pergunta(txt, ['Confirmar', 'Escolher outro horário'])];
     }
     return [];
@@ -180,19 +191,24 @@
     var anterior = {
       barbeiro: 'menu',
       dia: estado.reservaAlvo || loja.barbeiros.length < 2 ? 'menu' : 'barbeiro',
-      hora: 'dia', apelido: 'hora', confirmar: 'hora', qualReserva: 'menu', confirmarCancelar: 'menu'
+      hora: estado.modo === 'hora' ? 'menu' : 'dia', apelido: 'hora', confirmar: 'hora', qualReserva: 'menu', confirmarCancelar: 'menu'
     }[estado.etapa] || 'menu';
-    if (anterior === 'menu') { estado.acao = null; estado.reservaAlvo = null; estado.barbeiroId = null; }
+    if (anterior === 'menu') esquecerTroca(estado);
     return perguntar(anterior, estado, loja, ctx);
   }
 
   function comecarAgendamento(estado, loja, ctx) {
-    estado.acao = 'agendar'; estado.reservaAlvo = null; estado.barbeiroId = null;
+    // Quem já tem horário não abre um segundo: volta ao menu de remarcar/cancelar.
+    if ((ctx.minhas || []).length) { esquecerTroca(estado); return menu(estado, loja, ctx, JA_TEM_HORARIO); }
+    esquecerTroca(estado);
+    estado.acao = 'agendar';
     return perguntar(loja.barbeiros.length > 1 ? 'barbeiro' : 'dia', estado, loja, ctx);
   }
 
-  function escolherReserva(estado, loja, ctx, acao) {
+  // modo 'dia': escolhe dia e horário; modo 'hora': só o horário, no dia da reserva atual.
+  function escolherReserva(estado, loja, ctx, acao, modo) {
     estado.acao = acao;
+    estado.modo = acao === 'remarcar' ? modo || 'dia' : null;
     var minhas = ctx.minhas || [];
     if (minhas.length > 1) return perguntar('qualReserva', estado, loja, ctx);
     return seguirComReserva(minhas[0], estado, loja, ctx);
@@ -203,6 +219,7 @@
     if (estado.acao === 'cancelar') return perguntar('confirmarCancelar', estado, loja, ctx);
     estado.barbeiroId = r.barbeiroId;      // remarca com o mesmo barbeiro
     estado.apelido = r.apelido || estado.apelido;
+    if (estado.modo === 'hora') { estado.data = r.data; return perguntar('hora', estado, loja, ctx); }
     return perguntar('dia', estado, loja, ctx);
   }
 
@@ -247,7 +264,9 @@
         var escolha = i >= 0 ? estado.opcoes[i] : SIM.test(t) && estado.opcoes[0] === 'agendar' && estado.opcoes.length === 2 ? 'agendar'
                     : NAO.test(t) && estado.opcoes.indexOf('nao') !== -1 ? 'nao' : null;
         if (escolha === 'agendar') return r(comecarAgendamento(estado, loja, ctx));
-        if (escolha === 'remarcar' || escolha === 'cancelar') return r(escolherReserva(estado, loja, ctx, escolha));
+        if (escolha === 'remarcarDia') return r(escolherReserva(estado, loja, ctx, 'remarcar', 'dia'));
+        if (escolha === 'remarcarHora') return r(escolherReserva(estado, loja, ctx, 'remarcar', 'hora'));
+        if (escolha === 'cancelar') return r(escolherReserva(estado, loja, ctx, 'cancelar'));
         if (escolha === 'nao') { estado.etapa = 'inicio'; return r(['Tudo bem! Quando quiser, é só mandar *oi*. 👋']); }
         return naoEntendi('Responda com o número de uma opção.');
 
@@ -324,6 +343,10 @@
       return { estado: estado, mensagens: ['Tive um problema para falar com a agenda. Responda 1 para tentar de novo.'] };
     }
     if (!res.ok) {
+      if (acao.tipo === 'reservar' && res.erro === JA_TEM_HORARIO) {
+        // Outro canal marcou um horário no meio da conversa: não insiste em criar o segundo.
+        return { estado: { apelido: estado.apelido, etapa: 'inicio' }, mensagens: ['😕 ' + res.erro + '\nMande *oi* para ver seu horário.'] };
+      }
       if (acao.tipo === 'cancelarCliente') return { estado: estado, mensagens: menu(estado, loja, ctx, '😕 ' + res.erro) };
       return { estado: estado, mensagens: ['😕 ' + res.erro].concat(perguntar('hora', estado, loja, ctx)) };
     }
@@ -333,8 +356,10 @@
     }
     var com = loja.barbeiros.length > 1 ? ' com ' + res.reserva.barbeiro : '';
     var endereco = loja.barbearia.endereco ? '\n📍 ' + loja.barbearia.endereco : '';
-    var titulo = acao.tipo === 'remarcar' ? '✅ Remarcado, ' + res.reserva.apelido + '! Seu novo horário' : '✅ Pronto, ' + res.reserva.apelido + '! Seu horário está marcado';
-    return { estado: fim, mensagens: [titulo + com + ':\n' + quando(res.reserva) + endereco + '\n\nSe precisar remarcar ou cancelar, é só mandar *oi*.'] };
+    var remarcou = acao.tipo === 'remarcar';
+    var titulo = remarcou ? '✅ Remarcado, ' + res.reserva.apelido + '! Seu novo horário' : '✅ Pronto, ' + res.reserva.apelido + '! Seu horário está marcado';
+    var liberado = remarcou && estado.reservaAlvo ? '\nO horário de ' + quando(estado.reservaAlvo) + ' foi liberado.' : '';
+    return { estado: fim, mensagens: [titulo + com + ':\n' + quando(res.reserva) + endereco + liberado + '\n\nSe precisar remarcar ou cancelar, é só mandar *oi*.'] };
   }
 
   return { responder: responder, resultado: resultado, lerHora: lerHora, lerDia: lerDia, limparApelido: limparApelido };

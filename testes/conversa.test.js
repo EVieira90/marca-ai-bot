@@ -116,6 +116,130 @@ describe('remarcar', () => {
   });
 });
 
+describe('um agendamento por cliente', () => {
+  const TEL = '11912345678';
+  const MINHA = { id: 'r1', barbeiroId: 'br01', telefone: TEL, apelido: 'Léo', data: '2026-12-08', hora: '13:30', status: 'confirmado' };
+
+  test('menu com agendamento: remarcar dia, remarcar só horário e cancelar; sem "Agendar outro horário"', async () => {
+    const { falar } = await montar({ reservas: [Object.assign({}, MINHA)] });
+    const r = await falar('oi', TEL);
+    const t = txt(r);
+    assert.match(t, /Você tem um horário marcado: \*Terça, 08\/12 às 13:30\*\./);
+    assert.match(t, /1 - Remarcar para outro dia\n2 - Remarcar só o horário \(mesmo dia\)\n3 - Cancelar/);
+    assert.doesNotMatch(t, /Agendar outro horário/);
+    assert.doesNotMatch(t, /4 - /);
+  });
+
+  test('sem agendamento o menu continua Sim/Não', async () => {
+    const { falar } = await montar();
+    const t = txt(await falar('oi', '11900001111'));
+    assert.match(t, /1 - Sim, quero agendar\n2 - Não, obrigado/);
+    assert.doesNotMatch(t, /Remarcar/);
+  });
+
+  test('opção 1 pergunta o dia e depois o horário', async () => {
+    const { falar } = await montar({ reservas: [Object.assign({}, MINHA)] });
+    await falar('oi', TEL);
+    let r = await falar('1', TEL);
+    assert.match(txt(r), /Qual dia/);
+    r = await falar('2', TEL);
+    assert.match(txt(r), /Quarta, 09\/12\. Qual horário/);
+  });
+
+  test('opção 2 cai direto nos horários do mesmo dia, sem o horário atual', async () => {
+    const { falsa, falar } = await montar({ reservas: [Object.assign({}, MINHA)] });
+    await falar('oi', TEL);
+    let r = await falar('2', TEL);
+    const t = txt(r);
+    assert.doesNotMatch(t, /Qual dia/, 'não pergunta o dia');
+    assert.match(t, /^Terça, 08\/12\. Qual horário\?/);
+    assert.doesNotMatch(t, /13:30/, 'o horário atual não é oferecido');
+    assert.match(t, /\b13:00\b/);
+    assert.match(t, /0 - Voltar/);
+
+    r = await falar('15:00', TEL);
+    assert.match(txt(r), /Trocando o horário de Terça, 08\/12: \*13:30\* por \*15:00\*\./);
+    r = await falar('1', TEL);
+    assert.match(txt(r), /Remarcado, Léo! Seu novo horário:\n\*Terça, 08\/12 às 15:00\*/);
+    assert.match(txt(r), /O horário de \*Terça, 08\/12 às 13:30\* foi liberado\./);
+
+    const ativas = falsa.dados.reservas.filter((x) => x.status === 'confirmado');
+    assert.equal(ativas.length, 1, 'uma reserva ativa só');
+    assert.equal(ativas[0].hora, '15:00');
+  });
+
+  test('opção 2 digitando o horário atual é recusado', async () => {
+    const { falar } = await montar({ reservas: [Object.assign({}, MINHA)] });
+    await falar('oi', TEL);
+    await falar('2', TEL);
+    const r = await falar('13:30', TEL);
+    assert.match(txt(r), /13:30 não está livre/);
+  });
+
+  test('opção 2 sem outro horário livre no dia: aviso curto e volta ao menu, com a opção ainda lá', async () => {
+    const { falar } = await montar({
+      barbeiros: [{ id: 'br01', nome: 'Zé', config: { diasSemana: [2, 3], inicio: '09:00', fim: '10:00', duracao: 30, intervalo: 0 } }],
+      reservas: [
+        { id: 'r1', barbeiroId: 'br01', telefone: TEL, apelido: 'Léo', data: '2026-12-08', hora: '09:00', status: 'confirmado' },
+        { id: 'x9', barbeiroId: 'br01', telefone: '11900000000', apelido: 'X', data: '2026-12-08', hora: '09:30', status: 'confirmado' },
+      ],
+    });
+    await falar('oi', TEL);
+    let r = await falar('2', TEL);
+    const t = txt(r);
+    assert.match(t, /Não há outro horário livre nesse dia \(Terça, 08\/12\)\./);
+    assert.match(t, /2 - Remarcar só o horário \(mesmo dia\)/);
+    assert.doesNotMatch(t, /Qual horário/);
+    // De volta ao menu: a opção 1 segue funcionando.
+    r = await falar('1', TEL);
+    assert.match(txt(r), /Qual dia/);
+    assert.match(txt(r), /Quarta, 09\/12/);
+  });
+
+  test('"0" na lista de horários da opção 2 volta ao menu', async () => {
+    const { falar } = await montar({ reservas: [Object.assign({}, MINHA)] });
+    await falar('oi', TEL);
+    await falar('2', TEL);
+    const r = await falar('0', TEL);
+    assert.match(txt(r), /Remarcar para outro dia/);
+  });
+
+  test('"agendar" digitado por quem já tem horário não abre um segundo', async () => {
+    const { falsa, falar } = await montar({ reservas: [Object.assign({}, MINHA)] });
+    await falar('oi', TEL);
+    const r = await falar('agendar', TEL);
+    assert.match(txt(r), /Você já tem um horário marcado\. Para trocar, é só remarcar\./);
+    assert.match(txt(r), /1 - Remarcar para outro dia/);
+    assert.doesNotMatch(txt(r), /Qual dia/);
+    assert.equal(falsa.dados.reservas.length, 1);
+  });
+
+  test('outro canal marcou no meio da conversa: a planilha recusa e o bot não insiste', async () => {
+    const { falsa, falar } = await montar();
+    const tel = '11934343434';
+    await falar('oi', tel);
+    await falar('1', tel);
+    await falar('1', tel);
+    await falar('1', tel);
+    await falar('Gil', tel);
+    falsa.dados.reservas.push({ id: 'site1', barbeiroId: 'br01', telefone: tel, apelido: 'Gil', data: '2026-12-09', hora: '10:00', status: 'confirmado' });
+    const r = await falar('1', tel);
+    assert.match(txt(r), /Você já tem um horário marcado\. Para trocar, é só remarcar\./);
+    assert.equal(falsa.dados.reservas.filter((x) => x.status === 'confirmado' && x.telefone === tel).length, 1);
+    assert.match(txt(await falar('oi', tel)), /Remarcar para outro dia/);
+  });
+
+  test('simulador do painel mostra o mesmo menu e a mesma opção 2', async () => {
+    const { conversa } = await montar({ reservas: [Object.assign({}, MINHA)] });
+    let r = await conversa.simular('oi', TEL, { agora: AGORA });
+    assert.match(txt(r), /1 - Remarcar para outro dia\n2 - Remarcar só o horário \(mesmo dia\)\n3 - Cancelar/);
+    assert.doesNotMatch(txt(r), /Agendar outro horário/);
+    r = await conversa.simular('2', TEL, { agora: AGORA });
+    assert.match(txt(r), /^Terça, 08\/12\. Qual horário\?/);
+    assert.doesNotMatch(txt(r), /13:30/);
+  });
+});
+
 describe('cancelar', () => {
   test('pede confirmação, permite desistir e depois cancela', async () => {
     const { falsa, falar } = await montar();
@@ -135,10 +259,14 @@ describe('cancelar', () => {
   });
 
   test('com dois horários, escolhe pelo id e não pela posição', async () => {
-    const { falsa, falar } = await montar();
     const tel = '11955550000';
-    await agendarPrimeiroHorario(falar, tel, 'Bia');
-    await agendarPrimeiroHorario(falar, tel, 'Bia'); // segundo horário (09:30)
+    // Dados legados: dois horários do mesmo cliente, de antes da trava de um agendamento só.
+    const { falsa, falar } = await montar({
+      reservas: [
+        { id: 'leg1', barbeiroId: 'br01', telefone: tel, apelido: 'Bia', data: '2026-12-08', hora: '09:00', status: 'confirmado' },
+        { id: 'leg2', barbeiroId: 'br01', telefone: tel, apelido: 'Bia', data: '2026-12-08', hora: '09:30', status: 'confirmado' },
+      ],
+    });
     let r = await falar('cancelar', tel);
     assert.match(txt(r), /Qual horário você quer cancelar/);
     // Enquanto o cliente pensa, o barbeiro cancela o PRIMEIRO pela página dele.
