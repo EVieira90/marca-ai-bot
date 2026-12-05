@@ -29,6 +29,7 @@ const ERROS_PUBLICOS = new Set([
   'Não foi possível agendar. Fale com a barbearia.',
   'Informe seu apelido.',
   'Telefone inválido. Use DDD + número.',
+  'Você já tem um horário marcado. Para trocar, é só remarcar.', // trava de um agendamento por cliente
 ]);
 const ERRO_GENERICO = 'Não consegui concluir agora. Tente de novo em instantes.';
 

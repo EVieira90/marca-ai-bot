@@ -124,6 +124,53 @@ describe('ações do bot', () => {
   });
 });
 
+describe('um agendamento ativo por cliente', () => {
+  const JA_TEM = 'Você já tem um horário marcado. Para trocar, é só remarcar.';
+  const ativasDo = (gs, tel) => gs.post({ acao: 'minhasReservas', telefone: tel, chave: gs.chave }).reservas;
+
+  test('reservar recusa o segundo agendamento, com ou sem 55, por qualquer origem', () => {
+    const gs = criarPlanilhaPronta();
+    const tel = '11977776666';
+    assert.equal(gs.post({ acao: 'reservar', data: diaFuturo(2), hora: '10:00', apelido: 'Rui', telefone: tel, origem: 'whatsapp' }).ok, true);
+    for (const [telefone, origem] of [[tel, 'whatsapp'], ['55' + tel, 'whatsapp'], [tel, 'painel'], [tel, 'site']]) {
+      const r = gs.post({ acao: 'reservar', data: diaFuturo(3), hora: '11:00', apelido: 'Rui', telefone, origem });
+      assert.deepEqual(r, { ok: false, erro: JA_TEM }, origem);
+    }
+    assert.equal(ativasDo(gs, tel).length, 1);
+  });
+
+  test('outro telefone reserva normalmente; depois de cancelar, o cliente pode marcar de novo', () => {
+    const gs = criarPlanilhaPronta();
+    const tel = '11977776666';
+    gs.post({ acao: 'reservar', data: diaFuturo(2), hora: '10:00', apelido: 'Rui', telefone: tel });
+    assert.equal(gs.post({ acao: 'reservar', data: diaFuturo(2), hora: '10:30', apelido: 'Ana', telefone: '11911110000' }).ok, true);
+    gs.post({ acao: 'cancelarCliente', id: ativasDo(gs, tel)[0].id, telefone: tel, chave: gs.chave });
+    assert.equal(gs.post({ acao: 'reservar', data: diaFuturo(4), hora: '10:00', apelido: 'Rui', telefone: tel }).ok, true);
+    assert.equal(ativasDo(gs, tel).length, 1);
+  });
+
+  test('reserva passada não trava um novo agendamento', () => {
+    const gs = criarPlanilhaPronta();
+    const tel = '11977776666';
+    gs.ctx.adicionar('Reservas', { id: 'velha', barbeiroId: 'br1', telefone: tel, apelido: 'Rui', data: diaFuturo(-3), hora: '10:00', status: 'confirmado' });
+    assert.equal(gs.post({ acao: 'reservar', data: diaFuturo(2), hora: '10:00', apelido: 'Rui', telefone: tel }).ok, true);
+  });
+
+  test('remarcar segue funcionando (mesmo dia e outro dia) e nunca deixa duas ativas', () => {
+    const gs = criarPlanilhaPronta();
+    const tel = '11977776666';
+    gs.post({ acao: 'reservar', data: diaFuturo(2), hora: '10:00', apelido: 'Rui', telefone: tel });
+    let id = ativasDo(gs, tel)[0].id;
+    let rem = gs.post({ acao: 'remarcar', id, data: diaFuturo(2), hora: '15:00', apelido: 'Rui', telefone: tel, chave: gs.chave });
+    assert.equal(rem.ok, true, JSON.stringify(rem));
+    assert.deepEqual(ativasDo(gs, tel).map((x) => x.data + ' ' + x.hora), [diaFuturo(2) + ' 15:00']);
+    id = ativasDo(gs, tel)[0].id;
+    rem = gs.post({ acao: 'remarcar', id, data: diaFuturo(5), hora: '09:00', apelido: 'Rui', telefone: tel, chave: gs.chave });
+    assert.equal(rem.ok, true, JSON.stringify(rem));
+    assert.deepEqual(ativasDo(gs, tel).map((x) => x.data + ' ' + x.hora), [diaFuturo(5) + ' 09:00']);
+  });
+});
+
 describe('segurança da planilha', () => {
   test('apelido com fórmula vira texto puro na célula', () => {
     const gs = criarPlanilhaPronta();

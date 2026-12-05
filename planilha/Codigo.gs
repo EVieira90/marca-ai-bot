@@ -67,6 +67,7 @@ var CONFIG_PADRAO = [
 var ACOES_DO_BOT = { contexto: true, minhasReservas: true, agendamentos: true, remarcar: true, cancelarCliente: true,
                      cancelarDono: true, reagendarDono: true, salvarConfigBarbeiro: true };
 var LIMITE_CANCELADOS = 50;
+var JA_TEM_HORARIO = 'Você já tem um horário marcado. Para trocar, é só remarcar.';
 
 // Mensagens que podem ser devolvidas como estão (o resto vira erro genérico).
 function ErroPublico(mensagem) { this.message = mensagem; this.publico = true; }
@@ -438,6 +439,13 @@ function reservar(p, ignorarId) {
   var apelido = limparTextoLivre(p.apelido, 30);
   var cliente = buscar('Clientes', 'telefone', telefone);
   if (cliente && cliente.ativo === 'não') return { ok: false, erro: 'Não foi possível agendar. Fale com a barbearia.' };
+  // Um agendamento ativo por cliente (bot, site e simulador do painel). A remarcação
+  // (ignorarId) troca o horário existente, então passa direto.
+  if (!ignorarId && telefone.length >= 10) {
+    var hoje = hojeSP();
+    var jaTem = reservasAtivas().some(function (r) { return telNacional(r.telefone) === telefone && r.data >= hoje; });
+    if (jaTem) throw new ErroPublico(JA_TEM_HORARIO);
+  }
 
   var agora = agoraSP();
   var ocupados = reservasAtivas().filter(function (r) { return r.id !== ignorarId; });

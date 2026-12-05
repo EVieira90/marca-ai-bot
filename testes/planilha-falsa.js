@@ -119,6 +119,12 @@ function criarPlanilhaFalsa(opcoes = {}) {
         const antiga = ativas().find((r) => r.id === p.id && nacional(r.telefone) === nacional(p.telefone));
         if (!antiga) return { ok: false, erro: 'Não encontrei esse agendamento.' };
         ignorar = antiga.id;
+      } else {
+        // Mesma trava do Codigo.gs: um agendamento ativo por cliente.
+        const hoje = opcoes.hojeISO || '2026-12-01';
+        if (ativas().some((r) => nacional(r.telefone) === nacional(p.telefone) && r.data >= hoje)) {
+          return { ok: false, erro: 'Você já tem um horário marcado. Para trocar, é só remarcar.' };
+        }
       }
       const ocupados = ativas().filter((r) => r.id !== ignorar);
       const barbeiroId = Agenda.escolherBarbeiro(dados.barbeiros, ocupados, p.data, p.hora, p.barbeiro, opcoes.agora);
